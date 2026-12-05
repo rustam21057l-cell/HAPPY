@@ -147,6 +147,8 @@ export default function Index() {
   const [notice, setNotice] = useState("");
   const [profileName, setProfileName] = useState("Твой профиль");
   const [profileBio, setProfileBio] = useState("Лови хорошие моменты ☀️");
+  const [avatarPath, setAvatarPath] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState("");
   const [isPrivateProfile, setIsPrivateProfile] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [messageDraft, setMessageDraft] = useState("");
@@ -166,6 +168,7 @@ export default function Index() {
   const [notifications, setNotifications] = useState<{id:string;type:string;created_at:string;read_at:string|null;profiles?:{username:string;display_name:string}}[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const avatarFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let alive = true;
@@ -346,7 +349,7 @@ export default function Index() {
         (supabase as any).from("likes").select("video_id").eq("user_id", sessionUser.id),
         (supabase as any).from("bookmarks").select("video_id").eq("user_id", sessionUser.id),
         (supabase as any).from("follows").select("following_id").eq("follower_id", sessionUser.id).eq("status", "accepted"),
-        (supabase as any).from("profiles").select("username,display_name,bio,is_private").eq("id", sessionUser.id).maybeSingle(),
+        (supabase as any).from("profiles").select("username,display_name,bio,is_private,avatar_path").eq("id", sessionUser.id).maybeSingle(),
       ]);
       if (!alive) return;
       setLiked((likeResult.data ?? []).map((row:any) => row.video_id));
@@ -357,6 +360,9 @@ export default function Index() {
         setProfileName(profileResult.data.display_name || profileResult.data.username);
         setProfileBio(profileResult.data.bio || "");
         setIsPrivateProfile(profileResult.data.is_private === true);
+        const path = profileResult.data.avatar_path || "";
+        setAvatarPath(path);
+        setAvatarUrl(path ? supabase.storage.from("avatars").getPublicUrl(path).data.publicUrl : "");
       }
     };
     void loadPersonalData();
@@ -400,6 +406,23 @@ export default function Index() {
     });
     if (error) { toast("Сообщение не отправлено: " + error.message); return; }
     setMessageDraft("");
+  };
+
+  const uploadAvatar = async (file?: File) => {
+    if (!sessionUser) { toast("Сначала войди через Google"); return; }
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { toast("Аватар должен быть JPG, PNG или WebP"); return; }
+    if (file.size > 2 * 1024 * 1024) { toast("Аватар должен быть меньше 2 МБ"); return; }
+    const extension = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+    const path = sessionUser.id + "/" + crypto.randomUUID() + "." + extension;
+    const { error: uploadError } = await supabase.storage.from("avatars").upload(path, file, { contentType: file.type, cacheControl: "3600", upsert: false });
+    if (uploadError) { toast("Не удалось загрузить аватар: " + uploadError.message); return; }
+    const { error: updateError } = await (supabase as any).from("profiles").update({ avatar_path: path }).eq("id", sessionUser.id);
+    if (updateError) { await supabase.storage.from("avatars").remove([path]); toast("Не удалось сохранить аватар"); return; }
+    if (avatarPath) await supabase.storage.from("avatars").remove([avatarPath]);
+    setAvatarPath(path);
+    setAvatarUrl(supabase.storage.from("avatars").getPublicUrl(path).data.publicUrl);
+    toast("Аватар обновлён ☀️");
   };
 
   const saveProfile = async () => {
@@ -659,11 +682,11 @@ export default function Index() {
           {page === "profile" && <section className="mx-auto max-w-3xl px-4 py-8 sm:px-7">
             {isAdmin && <button onClick={() => setPage("admin")} className="mb-4 flex w-full items-center justify-between rounded-2xl border border-[#FFD83D]/30 bg-[#FFD83D]/[.07] p-4 text-left text-sm font-bold text-[#FFD83D]">Управление HAPPY Storage Manager <span>→</span></button>}
             <div className="rounded-[28px] border border-white/10 bg-gradient-to-br from-[#FFD83D]/10 to-transparent p-6 sm:p-8">
-              <div className="flex flex-col gap-5 sm:flex-row sm:items-center"><div className="grid h-24 w-24 place-items-center rounded-full border-4 border-[#FFD83D]/60 bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-display text-4xl font-black text-[#29200a]">Т</div><div className="min-w-0 flex-1"><h1 className="font-display text-3xl font-black">{profileName}</h1><p className="mt-1 text-sm text-white/45">@{profileUsername}</p><p className="mt-3 text-sm text-white/75">{profileBio}</p></div><button onClick={()=>setEditingProfile(v=>!v)} className="rounded-full border border-[#FFD83D]/50 px-5 py-2.5 text-sm font-bold text-[#FFD83D]">Редактировать</button></div>
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center"><div className="grid h-24 w-24 overflow-hidden place-items-center rounded-full border-4 border-[#FFD83D]/60 bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-display text-4xl font-black text-[#29200a]">{avatarUrl ? <img src={avatarUrl} alt="Аватар профиля" className="h-full w-full object-cover"/> : (profileName[0] || "H").toUpperCase()}</div><div className="min-w-0 flex-1"><h1 className="font-display text-3xl font-black">{profileName}</h1><p className="mt-1 text-sm text-white/45">@{profileUsername}</p><p className="mt-3 text-sm text-white/75">{profileBio}</p></div><button onClick={()=>setEditingProfile(v=>!v)} className="rounded-full border border-[#FFD83D]/50 px-5 py-2.5 text-sm font-bold text-[#FFD83D]">Редактировать</button></div>
               <div className="mt-7 flex gap-8 border-t border-white/10 pt-5"><div><p className="text-xl font-black">{profileStats.following}</p><p className="text-xs text-white/40">Подписки</p></div><div><p className="text-xl font-black">{profileStats.followers}</p><p className="text-xs text-white/40">Подписчики</p></div><div><p className="text-xl font-black">{profileStats.posts}</p><p className="text-xs text-white/40">Видео</p></div></div>
             </div>
             {sessionUser && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[.03] p-4"><div><p className="text-sm font-bold">Аккаунт HAPPY</p><p className="text-xs text-white/45">{sessionUser.email || profileUsername}</p></div><button onClick={async()=>{await supabase.auth.signOut();setPage("home");toast("Ты вышел из аккаунта");}} className="rounded-full border border-white/15 px-4 py-2 text-xs font-bold text-white/70">Выйти</button></div>}
-            {editingProfile && <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[.03] p-5"><label className="block text-xs font-bold text-white/45">USERNAME<input value={profileUsername} onChange={e=>setProfileUsername(e.target.value)} maxLength={24} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">ИМЯ<input value={profileName} onChange={e=>setProfileName(e.target.value)} maxLength={40} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">О СЕБЕ<textarea value={profileBio} onChange={e=>setProfileBio(e.target.value)} maxLength={160} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="flex items-center gap-3 rounded-xl bg-white/[.04] p-3 text-sm text-white/75"><input type="checkbox" checked={isPrivateProfile} onChange={e=>setIsPrivateProfile(e.target.checked)} className="accent-[#FFD83D]"/>Закрытый аккаунт</label><p className="text-[11px] text-white/35">У закрытого аккаунта видео и профиль видны только одобренным подписчикам.</p><button onClick={()=>void saveProfile()} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Сохранить</button></div>}
+            {editingProfile && <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[.03] p-5"><input ref={avatarFileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={e=>void uploadAvatar(e.target.files?.[0])}/><button onClick={()=>avatarFileRef.current?.click()} className="rounded-xl border border-[#FFD83D]/40 px-4 py-2 text-xs font-bold text-[#FFD83D]">Загрузить аватар · до 2 МБ</button><label className="block text-xs font-bold text-white/45">USERNAME<input value={profileUsername} onChange={e=>setProfileUsername(e.target.value)} maxLength={24} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">ИМЯ<input value={profileName} onChange={e=>setProfileName(e.target.value)} maxLength={40} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">О СЕБЕ<textarea value={profileBio} onChange={e=>setProfileBio(e.target.value)} maxLength={160} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="flex items-center gap-3 rounded-xl bg-white/[.04] p-3 text-sm text-white/75"><input type="checkbox" checked={isPrivateProfile} onChange={e=>setIsPrivateProfile(e.target.checked)} className="accent-[#FFD83D]"/>Закрытый аккаунт</label><p className="text-[11px] text-white/35">У закрытого аккаунта видео и профиль видны только одобренным подписчикам.</p><button onClick={()=>void saveProfile()} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Сохранить</button></div>}
             <div className="mt-7 flex items-center justify-between"><h2 className="text-lg font-extrabold">Твои публикации</h2><button onClick={()=>setUploadOpen(true)} className="flex items-center gap-2 rounded-full bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]"><PlusSquare size={15}/> Добавить</button></div>
             {videos.filter(v=>v.userId===sessionUser?.id).length===0?<div className="mt-4 rounded-2xl border border-dashed border-white/15 p-10 text-center"><Play className="mx-auto mb-3 text-[#FFD83D]" size={28}/><p className="font-bold">Пока нет публикаций</p><p className="mt-1 text-xs text-white/40">Твои видео появятся здесь после загрузки</p></div>:<div className="mt-4 grid grid-cols-3 gap-2">{videos.filter(v=>v.userId===sessionUser?.id).map(v=><div key={v.id} className="relative aspect-[3/4] overflow-hidden rounded-xl bg-gradient-to-br from-[#6b5514] to-[#191a1f]">{v.videoUrl ? <video src={v.videoUrl} muted playsInline className="h-full w-full object-cover"/> : v.image ? <img src={v.image} alt="" className="h-full w-full object-cover"/> : null}<div className="absolute inset-x-0 bottom-0 bg-black/55 p-2 text-[10px]">{v.caption}</div></div>)}</div>}
           </section>}
