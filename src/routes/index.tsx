@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import {
   Home, Compass, PlusSquare, MessageCircle, UserRound, Search, Bell,
   Heart, MessageSquare, Share2, Bookmark, Volume2, VolumeX, MoreHorizontal,
-  Play, X, Upload, Sun, ChevronDown, Hash, Music2, Settings, Check
+  Play, X, Upload, Sun, Hash, Music2, Settings
 } from "lucide-react";
 
 type Video = {
