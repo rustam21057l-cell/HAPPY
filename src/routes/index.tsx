@@ -160,6 +160,8 @@ export default function Index() {
   const [commentDraft, setCommentDraft] = useState("");
   const [profileUsername, setProfileUsername] = useState("guest");
   const [followingIds, setFollowingIds] = useState<string[]>([]);
+  const [notifications, setNotifications] = useState<{id:string;type:string;created_at:string;read_at:string|null;profiles?:{username:string;display_name:string}}[]>([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -389,6 +391,21 @@ export default function Index() {
     toast("Профиль сохранён ☀️");
   };
 
+  const openNotifications = async () => {
+    if (!sessionUser) { toast("Войди через Google, чтобы видеть уведомления"); return; }
+    const { data, error } = await (supabase as any).from("notifications")
+      .select("id,type,created_at,read_at,profiles!notifications_actor_id_fkey(username,display_name)")
+      .eq("user_id", sessionUser.id).order("created_at", { ascending: false }).limit(50);
+    if (error) { toast("Не удалось загрузить уведомления"); return; }
+    setNotifications(data ?? []);
+    setNotificationsOpen(true);
+    const unread = (data ?? []).filter((item:any) => !item.read_at).map((item:any) => item.id);
+    if (unread.length) {
+      await (supabase as any).from("notifications").update({ read_at: new Date().toISOString() }).in("id", unread);
+      setNotifications(current => current.map(item => unread.includes(item.id) ? { ...item, read_at: new Date().toISOString() } : item));
+    }
+  };
+
   const toggleFollow = async (targetId: string) => {
     if (!sessionUser) { toast("Войди через Google, чтобы подписываться"); return; }
     if (targetId === sessionUser.id) return;
@@ -501,11 +518,8 @@ export default function Index() {
             <label className="flex h-10 w-full max-w-[360px] items-center gap-2 rounded-full border border-white/10 bg-white/[0.045] px-4 text-white/45 focus-within:border-[#FFD83D]/60">
               <Search size={17}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Поиск видео, людей и тегов" className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35"/>
             </label>
-            <button onClick={async () => {
-              if (!sessionUser) { toast("Войди через Google, чтобы видеть уведомления"); return; }
-              const { data } = await (supabase as any).from("notifications").select("id,type,created_at,read_at").eq("user_id", sessionUser.id).order("created_at", { ascending: false }).limit(20);
-              toast(data?.length ? "Уведомлений: " + data.length + ". Подробности появятся в следующем обновлении." : "Новых уведомлений нет");
-            }} className="ml-3 rounded-full p-2.5 text-white/65 hover:bg-white/8"><Bell size={20}/></button>
+            {!sessionUser && <button onClick={signInWithGoogle} className="ml-2 rounded-full bg-[#FFD83D] px-3 py-2 text-xs font-extrabold text-[#171717]">Войти</button>}
+            <button onClick={() => void openNotifications()} className="ml-3 rounded-full p-2.5 text-white/65 hover:bg-white/8"><Bell size={20}/></button>
           </header>
 
           {page === "home" && <div className="mx-auto max-w-[760px] px-3 pb-24 pt-5 sm:px-7">
@@ -589,6 +603,7 @@ export default function Index() {
               <div className="flex flex-col gap-5 sm:flex-row sm:items-center"><div className="grid h-24 w-24 place-items-center rounded-full border-4 border-[#FFD83D]/60 bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-display text-4xl font-black text-[#29200a]">Т</div><div className="min-w-0 flex-1"><h1 className="font-display text-3xl font-black">{profileName}</h1><p className="mt-1 text-sm text-white/45">@{profileUsername}</p><p className="mt-3 text-sm text-white/75">{profileBio}</p></div><button onClick={()=>setEditingProfile(v=>!v)} className="rounded-full border border-[#FFD83D]/50 px-5 py-2.5 text-sm font-bold text-[#FFD83D]">Редактировать</button></div>
               <div className="mt-7 flex gap-8 border-t border-white/10 pt-5"><div><p className="text-xl font-black">0</p><p className="text-xs text-white/40">Подписки</p></div><div><p className="text-xl font-black">0</p><p className="text-xs text-white/40">Подписчики</p></div><div><p className="text-xl font-black">{videos.length-3}</p><p className="text-xs text-white/40">Видео в этой сессии</p></div></div>
             </div>
+            {sessionUser && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[.03] p-4"><div><p className="text-sm font-bold">Аккаунт HAPPY</p><p className="text-xs text-white/45">{sessionUser.email || profileUsername}</p></div><button onClick={async()=>{await supabase.auth.signOut();setPage("home");toast("Ты вышел из аккаунта");}} className="rounded-full border border-white/15 px-4 py-2 text-xs font-bold text-white/70">Выйти</button></div>}
             {editingProfile && <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[.03] p-5"><label className="block text-xs font-bold text-white/45">ИМЯ<input value={profileName} onChange={e=>setProfileName(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">О СЕБЕ<textarea value={profileBio} onChange={e=>setProfileBio(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><button onClick={()=>void saveProfile()} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Сохранить</button></div>}
             <div className="mt-7 flex items-center justify-between"><h2 className="text-lg font-extrabold">Твои публикации</h2><button onClick={()=>setUploadOpen(true)} className="flex items-center gap-2 rounded-full bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]"><PlusSquare size={15}/> Добавить</button></div>
             {videos.filter(v=>v.creator==="Ты").length===0?<div className="mt-4 rounded-2xl border border-dashed border-white/15 p-10 text-center"><Play className="mx-auto mb-3 text-[#FFD83D]" size={28}/><p className="font-bold">Пока нет публикаций</p><p className="mt-1 text-xs text-white/40">Твои видео появятся здесь после загрузки</p></div>:<div className="mt-4 grid grid-cols-3 gap-2">{videos.filter(v=>v.creator==="Ты").map(v=><div key={v.id} className="grid aspect-[3/4] place-items-center rounded-xl bg-gradient-to-br from-[#6b5514] to-[#191a1f] p-2 text-center text-xs">{v.caption}</div>)}</div>}
@@ -626,6 +641,12 @@ export default function Index() {
         </div>
       </div>}
 
+      {notificationsOpen && <div className="fixed inset-0 z-[75] flex items-start justify-center bg-black/75 p-4 pt-20 backdrop-blur-sm">
+        <div className="w-full max-w-lg rounded-[28px] border border-white/10 bg-[#1a1b20] p-5">
+          <div className="mb-4 flex items-center justify-between"><h2 className="font-display text-xl font-black">Уведомления</h2><button onClick={()=>setNotificationsOpen(false)} className="rounded-full bg-white/8 p-2"><X size={18}/></button></div>
+          <div className="max-h-[65vh] space-y-2 overflow-y-auto">{notifications.length ? notifications.map(item=><div key={item.id} className="rounded-xl bg-white/[.04] p-3"><p className="text-sm"><span className="font-bold text-[#FFD83D]">{item.profiles?.display_name || item.profiles?.username || "Пользователь"}</span> {item.type==="like"?"поставил лайк твоему видео":item.type==="comment"?"оставил комментарий":item.type==="follow_request"?"запросил подписку":"подписался на тебя"}</p><p className="mt-1 text-[11px] text-white/35">{new Date(item.created_at).toLocaleString("ru-RU")}</p></div>) : <p className="py-10 text-center text-sm text-white/40">Пока уведомлений нет.</p>}</div>
+        </div>
+      </div>}
       {commentVideo && <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-5">
         <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-t-[28px] border border-white/10 bg-[#1a1b20] p-5 sm:rounded-[28px]">
           <div className="mb-4 flex items-center justify-between"><h2 className="font-display text-xl font-black">Комментарии</h2><button onClick={()=>setCommentVideo(null)} className="rounded-full bg-white/8 p-2"><X size={18}/></button></div>
