@@ -380,6 +380,8 @@ export default function Index() {
       const { data } = await (supabase as any).from("direct_messages").select("id,sender_id,recipient_id,body,created_at")
         .or(filter).order("created_at", { ascending: true }).limit(200);
       if (alive) setDmMessages(data ?? []);
+      await (supabase as any).from("direct_messages").update({ read_at: new Date().toISOString() })
+        .eq("sender_id", activeChat).eq("recipient_id", sessionUser.id).is("read_at", null);
     };
     void loadMessages();
     const channel = supabase.channel("happy-dm-" + sessionUser.id + "-" + activeChat)
