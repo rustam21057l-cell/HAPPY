@@ -180,8 +180,8 @@ export default function Index() {
     let alive = true;
     const loadAccountAndRequests = async () => {
       if (!sessionUser) { setIsAdmin(false); setUploadRequests([]); return; }
-      const { data: profile } = await supabase.from("profiles").select("is_admin").eq("id", sessionUser.id).maybeSingle();
-      const admin = profile?.is_admin === true;
+      const { data: adminResult, error: adminError } = await (supabase as any).rpc("is_happy_admin");
+      const admin = !adminError && adminResult === true;
       if (alive) setIsAdmin(admin);
       const { data: usageBytes } = await supabase.rpc("get_happy_video_storage_usage");
       if (alive && usageBytes !== null && usageBytes !== undefined) setStorageUsedBytes(Number(usageBytes));
