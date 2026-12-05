@@ -16,6 +16,7 @@ export const Route = createFileRoute("/auth")({
 function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
 
   const signInWithGoogle = async () => {
     setBusy(true);
@@ -38,12 +39,13 @@ function AuthPage() {
           Вход в HAPPY доступен через Google. Один аккаунт, все твои видео и сообщения.
         </p>
       </div>
-      <Button onClick={() => void signInWithGoogle()} disabled={busy} className="h-12 rounded-full font-semibold">
+      <label className="flex items-center gap-3 text-sm text-muted-foreground"><input type="checkbox" checked={ageConfirmed} onChange={(event) => setAgeConfirmed(event.target.checked)} className="accent-primary" />Мне уже исполнилось 13 лет</label>
+      <Button onClick={() => void signInWithGoogle()} disabled={busy || !ageConfirmed} className="h-12 rounded-full font-semibold">
         {busy ? "Подключаем Google..." : "Продолжить с Google"}
       </Button>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <p className="text-xs leading-5 text-muted-foreground">
-        Продолжая, ты подтверждаешь, что тебе исполнилось 13 лет и принимаешь правила HAPPY.
+        Продолжая, ты подтверждаешь возраст 13+ и согласие с правилами HAPPY.
       </p>
       <Link to="/" className="text-sm text-muted-foreground">Назад в HAPPY</Link>
     </main>
