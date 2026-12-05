@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 
 type Video = {
-  id: number | string; creator: string; handle: string; caption: string; tags: string[];
+  id: number | string; userId?: string; creator: string; handle: string; caption: string; tags: string[];
   image: string; videoUrl?: string; storagePath?: string; likes: number; comments: number; sound: string; following?: boolean;
 };
 
