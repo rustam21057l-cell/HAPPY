@@ -152,12 +152,14 @@ export default function Index() {
   const [profileBio, setProfileBio] = useState("Лови хорошие моменты ☀️");
   const [editingProfile, setEditingProfile] = useState(false);
   const [messageDraft, setMessageDraft] = useState("");
-  const [activeChat, setActiveChat] = useState("mila");
-  const [messages, setMessages] = useState([
-    { id: 1, chat: "mila", mine: false, text: "Привет! Добро пожаловать в HAPPY ☀️" },
-    { id: 2, chat: "mila", mine: true, text: "Спасибо! Здесь классно" },
-    { id: 3, chat: "artem", mine: false, text: "Зацени новый ролик 😎" },
-  ]);
+  const [activeChat, setActiveChat] = useState("");
+  const [chatProfiles, setChatProfiles] = useState<{id:string;username:string;display_name:string}[]>([]);
+  const [dmMessages, setDmMessages] = useState<{id:string;sender_id:string;recipient_id:string;body:string;created_at:string}[]>([]);
+  const [commentVideo, setCommentVideo] = useState<Video | null>(null);
+  const [commentRows, setCommentRows] = useState<{id:string;body:string;created_at:string;user_id:string;profiles?:{username:string;display_name:string}}[]>([]);
+  const [commentDraft, setCommentDraft] = useState("");
+  const [profileUsername, setProfileUsername] = useState("guest");
+  const [followingIds, setFollowingIds] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -194,8 +196,8 @@ export default function Index() {
   useEffect(() => {
     let alive = true;
     const loadCloudVideos = async () => {
-      const { data, error } = await supabase.from("videos")
-        .select("id,user_id,storage_path,caption,hashtags,like_count,comment_count,audio_label,created_at")
+      const { data, error } = await (supabase as any).from("videos")
+        .select("id,user_id,storage_path,caption,hashtags,like_count,comment_count,audio_label,created_at,profiles!videos_user_id_fkey(username,display_name)")
         .order("created_at", { ascending: false }).limit(30);
       if (error || !data?.length) return;
       const paths = data.map((item) => item.storage_path);
@@ -203,7 +205,8 @@ export default function Index() {
       if (signedError || !signed) return;
       const urlByPath = new Map(signed.map((item) => [item.path, item.signedUrl]));
       const cloudItems: Video[] = data.map((item) => ({
-        id: item.id, creator: "HAPPY user", handle: "@happy_user", caption: item.caption,
+        id: item.id, userId: item.user_id, creator: item.profiles?.display_name || item.profiles?.username || "HAPPY user",
+        handle: "@" + (item.profiles?.username || "happy_user"), caption: item.caption,
         tags: item.hashtags ?? [], image: "", videoUrl: urlByPath.get(item.storage_path) ?? undefined,
         storagePath: item.storage_path, likes: item.like_count ?? 0,
         comments: item.comment_count ?? 0, sound: item.audio_label ?? "Original sound",
@@ -215,8 +218,9 @@ export default function Index() {
   }, [sessionUser?.id]);
 
   const visibleVideos = useMemo(() => videos.filter(v =>
-    !query || [v.creator, v.handle, v.caption, ...v.tags].join(" ").toLowerCase().includes(query.toLowerCase())
-  ), [videos, query]);
+    (!query || [v.creator, v.handle, v.caption, ...v.tags].join(" ").toLowerCase().includes(query.toLowerCase())) &&
+    (tab !== "following" || !sessionUser || followingIds.includes(String((v as any).userId ?? "")) || String((v as any).userId ?? "") === sessionUser.id)
+  ), [videos, query, tab, followingIds, sessionUser?.id]);
 
   const toast = (message: string) => {
     setNotice(message);
@@ -254,10 +258,56 @@ export default function Index() {
     toast(status === "approved" ? "Повторная загрузка разрешена" : "Заявка отклонена");
   };
 
-  const toggleLike = (id: number) => {
-    const wasLiked = liked.includes(id);
-    setLiked(current => wasLiked ? current.filter(x => x !== id) : [...current, id]);
-    setVideos(current => current.map(v => v.id === id ? { ...v, likes: v.likes + (wasLiked ? -1 : 1) } : v));
+  const toggleLike = async (id: number | string) => {
+    if (!sessionUser) { toast("Войди через Google, чтобы ставить лайки"); return; }
+    const videoId = String(id);
+    const wasLiked = liked.includes(id as number) || liked.includes(videoId as never);
+    if (wasLiked) {
+      const { error } = await (supabase as any).from("likes").delete().eq("user_id", sessionUser.id).eq("video_id", videoId);
+      if (error) { toast("Не удалось убрать лайк"); return; }
+      setLiked(current => current.filter(x => String(x) !== videoId));
+      setVideos(current => current.map(v => String(v.id) === videoId ? { ...v, likes: Math.max(0, v.likes - 1) } : v));
+    } else {
+      const { error } = await (supabase as any).from("likes").insert({ user_id: sessionUser.id, video_id: videoId });
+      if (error) { toast("Не удалось поставить лайк: " + error.message); return; }
+      setLiked(current => [...current, id as number]);
+      setVideos(current => current.map(v => String(v.id) === videoId ? { ...v, likes: v.likes + 1 } : v));
+    }
+  };
+
+  const toggleBookmark = async (id: number | string) => {
+    if (!sessionUser) { toast("Войди через Google, чтобы сохранять видео"); return; }
+    const videoId = String(id);
+    const wasSaved = saved.some(value => String(value) === videoId);
+    const query = (supabase as any).from("bookmarks");
+    const result = wasSaved
+      ? await query.delete().eq("user_id", sessionUser.id).eq("video_id", videoId)
+      : await query.insert({ user_id: sessionUser.id, video_id: videoId });
+    if (result.error) { toast("Не удалось сохранить видео"); return; }
+    setSaved(current => wasSaved ? current.filter(value => String(value) !== videoId) : [...current, id as number]);
+  };
+
+  const openComments = async (video: Video) => {
+    setCommentVideo(video);
+    setCommentRows([]);
+    const { data, error } = await (supabase as any).from("comments")
+      .select("id,body,created_at,user_id,profiles(username,display_name)")
+      .eq("video_id", String(video.id)).order("created_at", { ascending: true }).limit(100);
+    if (error) { toast("Не удалось загрузить комментарии"); return; }
+    setCommentRows(data ?? []);
+  };
+
+  const submitComment = async () => {
+    if (!sessionUser) { toast("Войди через Google, чтобы комментировать"); return; }
+    if (!commentVideo || !commentDraft.trim()) return;
+    const { error } = await (supabase as any).from("comments").insert({
+      video_id: String(commentVideo.id), user_id: sessionUser.id, body: commentDraft.trim().slice(0, 500),
+    });
+    if (error) { toast("Не удалось отправить комментарий: " + error.message); return; }
+    setCommentDraft("");
+    await openComments(commentVideo);
+    setVideos(current => current.map(video => String(video.id) === String(commentVideo.id)
+      ? { ...video, comments: video.comments + 1 } : video));
   };
 
   const chooseFile = (file?: File) => {
@@ -266,6 +316,77 @@ export default function Index() {
     if (preview) URL.revokeObjectURL(preview);
     setSelectedFile(file);
     setPreview(URL.createObjectURL(file));
+  };
+
+  useEffect(() => {
+    if (!sessionUser) { setLiked([]); setSaved([]); setFollowingIds([]); return; }
+    let alive = true;
+    const loadPersonalData = async () => {
+      const [likeResult, bookmarkResult, followResult, profileResult] = await Promise.all([
+        (supabase as any).from("likes").select("video_id").eq("user_id", sessionUser.id),
+        (supabase as any).from("bookmarks").select("video_id").eq("user_id", sessionUser.id),
+        (supabase as any).from("follows").select("following_id").eq("follower_id", sessionUser.id).eq("status", "accepted"),
+        (supabase as any).from("profiles").select("username,display_name,bio").eq("id", sessionUser.id).maybeSingle(),
+      ]);
+      if (!alive) return;
+      setLiked((likeResult.data ?? []).map((row:any) => row.video_id));
+      setSaved((bookmarkResult.data ?? []).map((row:any) => row.video_id));
+      setFollowingIds((followResult.data ?? []).map((row:any) => row.following_id));
+      if (profileResult.data) {
+        setProfileUsername(profileResult.data.username);
+        setProfileName(profileResult.data.display_name || profileResult.data.username);
+        setProfileBio(profileResult.data.bio || "");
+      }
+    };
+    void loadPersonalData();
+    return () => { alive = false; };
+  }, [sessionUser?.id]);
+
+  useEffect(() => {
+    if (!sessionUser) { setChatProfiles([]); setDmMessages([]); return; }
+    let alive = true;
+    const loadProfiles = async () => {
+      const { data } = await (supabase as any).from("profiles")
+        .select("id,username,display_name").neq("id", sessionUser.id).order("username").limit(100);
+      if (alive) setChatProfiles(data ?? []);
+    };
+    void loadProfiles();
+    return () => { alive = false; };
+  }, [sessionUser?.id]);
+
+  useEffect(() => {
+    if (!sessionUser || !activeChat) { setDmMessages([]); return; }
+    let alive = true;
+    const loadMessages = async () => {
+      const filter = `and(sender_id.eq.${sessionUser.id},recipient_id.eq.${activeChat}),and(sender_id.eq.${activeChat},recipient_id.eq.${sessionUser.id})`;
+      const { data } = await (supabase as any).from("direct_messages").select("id,sender_id,recipient_id,body,created_at")
+        .or(filter).order("created_at", { ascending: true }).limit(200);
+      if (alive) setDmMessages(data ?? []);
+    };
+    void loadMessages();
+    const channel = supabase.channel("happy-dm-" + sessionUser.id + "-" + activeChat)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "direct_messages" }, () => { void loadMessages(); })
+      .subscribe();
+    return () => { alive = false; void supabase.removeChannel(channel); };
+  }, [sessionUser?.id, activeChat]);
+
+  const sendDirectMessage = async () => {
+    if (!sessionUser || !activeChat || !messageDraft.trim()) return;
+    const { error } = await (supabase as any).from("direct_messages").insert({
+      sender_id: sessionUser.id, recipient_id: activeChat, body: messageDraft.trim().slice(0, 2000),
+    });
+    if (error) { toast("Сообщение не отправлено: " + error.message); return; }
+    setMessageDraft("");
+  };
+
+  const saveProfile = async () => {
+    if (!sessionUser) { toast("Сначала войди через Google"); return; }
+    const { error } = await (supabase as any).from("profiles").update({
+      display_name: profileName.trim().slice(0, 40), bio: profileBio.trim().slice(0, 160),
+    }).eq("id", sessionUser.id);
+    if (error) { toast("Не удалось сохранить профиль: " + error.message); return; }
+    setEditingProfile(false);
+    toast("Профиль сохранён ☀️");
   };
 
   const signInWithGoogle = async () => {
@@ -369,7 +490,11 @@ export default function Index() {
             <label className="flex h-10 w-full max-w-[360px] items-center gap-2 rounded-full border border-white/10 bg-white/[0.045] px-4 text-white/45 focus-within:border-[#FFD83D]/60">
               <Search size={17}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Поиск видео, людей и тегов" className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35"/>
             </label>
-            <button onClick={() => toast("Уведомлений пока нет")} className="ml-3 rounded-full p-2.5 text-white/65 hover:bg-white/8"><Bell size={20}/></button>
+            <button onClick={async () => {
+              if (!sessionUser) { toast("Войди через Google, чтобы видеть уведомления"); return; }
+              const { data } = await (supabase as any).from("notifications").select("id,type,created_at,read_at").eq("user_id", sessionUser.id).order("created_at", { ascending: false }).limit(20);
+              toast(data?.length ? "Уведомлений: " + data.length + ". Подробности появятся в следующем обновлении." : "Новых уведомлений нет");
+            }} className="ml-3 rounded-full p-2.5 text-white/65 hover:bg-white/8"><Bell size={20}/></button>
           </header>
 
           {page === "home" && <div className="mx-auto max-w-[760px] px-3 pb-24 pt-5 sm:px-7">
@@ -401,9 +526,9 @@ export default function Index() {
                   </div>
                   <div className="absolute bottom-5 right-4 flex flex-col items-center gap-5">
                     <button onClick={() => toggleLike(video.id)} className="flex flex-col items-center gap-1"><span className={`grid h-11 w-11 place-items-center rounded-full bg-black/35 backdrop-blur transition ${liked.includes(video.id) ? "text-[#FFD83D]" : "text-white"}`}><Heart size={25} fill={liked.includes(video.id) ? "currentColor" : "none"}/></span><span className="text-xs font-bold text-white">{video.likes.toLocaleString("ru-RU")}</span></button>
-                    <button onClick={() => toast("Комментарии скоро появятся")} className="flex flex-col items-center gap-1 text-white"><span className="grid h-11 w-11 place-items-center rounded-full bg-black/35 backdrop-blur"><MessageSquare size={23}/></span><span className="text-xs font-bold">{video.comments}</span></button>
+                    <button onClick={() => void openComments(video)} className="flex flex-col items-center gap-1 text-white"><span className="grid h-11 w-11 place-items-center rounded-full bg-black/35 backdrop-blur"><MessageSquare size={23}/></span><span className="text-xs font-bold">{video.comments}</span></button>
                     <button onClick={() => { navigator.clipboard?.writeText(window.location.href); toast("Ссылка скопирована"); }} className="grid h-11 w-11 place-items-center rounded-full bg-black/35 text-white backdrop-blur"><Share2 size={22}/></button>
-                    <button onClick={() => setSaved(s => s.includes(video.id) ? s.filter(x => x !== video.id) : [...s, video.id])} className={`grid h-11 w-11 place-items-center rounded-full bg-black/35 backdrop-blur ${saved.includes(video.id) ? "text-[#FFD83D]" : "text-white"}`}><Bookmark size={21} fill={saved.includes(video.id) ? "currentColor" : "none"}/></button>
+                    <button onClick={() => void toggleBookmark(video.id)} className={`grid h-11 w-11 place-items-center rounded-full bg-black/35 backdrop-blur ${saved.some(value => String(value) === String(video.id)) ? "text-[#FFD83D]" : "text-white"}`}><Bookmark size={21} fill={saved.includes(video.id) ? "currentColor" : "none"}/></button>
                   </div>
                 </div>
               </article>)}
@@ -430,13 +555,12 @@ export default function Index() {
           {page === "inbox" && <section className="mx-auto grid max-w-5xl gap-4 px-3 py-5 sm:grid-cols-[280px_1fr] sm:px-6">
             <div className="overflow-hidden rounded-3xl border border-white/10 bg-white/[.025]">
               <div className="border-b border-white/8 p-5"><p className="text-xs font-bold uppercase tracking-[.18em] text-[#FFD83D]">HAPPY chat</p><h1 className="mt-1 font-display text-2xl font-black">Сообщения</h1></div>
-              {[{id:"mila",name:"Mila",last:"Спасибо! Здесь классно",time:"сейчас"},{id:"artem",name:"Artem",last:"Зацени новый ролик 😎",time:"12:40"},{id:"sofi",name:"Sofi",last:"Отправила тебе видео",time:"вчера"}].map((chat,i)=><button key={chat.id} onClick={()=>setActiveChat(chat.id)} className={`flex w-full items-center gap-3 border-b border-white/5 p-4 text-left ${activeChat===chat.id?"bg-[#FFD83D]/10":"hover:bg-white/[.04]"}`}><div className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{chat.name[0]}</div><div className="min-w-0 flex-1"><div className="flex justify-between gap-2"><p className="font-bold">{chat.name}</p><span className="text-[10px] text-white/30">{chat.time}</span></div><p className="truncate text-xs text-white/40">{chat.last}</p></div></button>)}
+              {!sessionUser ? <div className="p-5 text-sm text-white/50">Войди через Google, чтобы переписываться.</div> : chatProfiles.map(person=><button key={person.id} onClick={()=>setActiveChat(person.id)} className={`flex w-full items-center gap-3 border-b border-white/5 p-4 text-left ${activeChat===person.id?"bg-[#FFD83D]/10":"hover:bg-white/[.04]"}`}><div className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{(person.display_name || person.username)[0]?.toUpperCase()}</div><div className="min-w-0 flex-1"><p className="font-bold">{person.display_name || person.username}</p><p className="truncate text-xs text-white/40">@{person.username}</p></div></button>)}
             </div>
             <div className="flex min-h-[520px] flex-col overflow-hidden rounded-3xl border border-white/10 bg-white/[.025]">
-              <div className="flex items-center gap-3 border-b border-white/8 p-4"><div className="grid h-10 w-10 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{activeChat==="mila"?"M":activeChat==="artem"?"A":"S"}</div><div><p className="font-bold">{activeChat==="mila"?"Mila":activeChat==="artem"?"Artem":"Sofi"}</p><p className="text-xs text-[#FFD83D]">В HAPPY</p></div></div>
-              <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">{messages.filter(m=>m.chat===activeChat).map(m=><div key={m.id} className={`max-w-[82%] rounded-2xl px-4 py-3 text-sm ${m.mine?"ml-auto bg-[#FFD83D] text-[#171717]":"bg-white/[.08] text-white"}`}>{m.text}</div>)}</div>
-              <form onSubmit={e=>{e.preventDefault();if(!messageDraft.trim())return;setMessages(ms=>[...ms,{id:Date.now(),chat:activeChat,mine:true,text:messageDraft.trim()}]);setMessageDraft("");}} className="flex gap-2 border-t border-white/8 p-3"><input value={messageDraft} onChange={e=>setMessageDraft(e.target.value)} placeholder="Напиши сообщение..." className="min-w-0 flex-1 rounded-full bg-white/[.06] px-4 py-3 text-sm outline-none focus:ring-1 focus:ring-[#FFD83D]/50"/><button className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#FFD83D] text-[#171717]"><MessageCircle size={19}/></button></form>
-              <p className="px-4 pb-3 text-center text-[10px] text-white/25">Демо-чат: сообщения пока видны только в этой сессии</p>
+              {activeChat ? <><div className="flex items-center gap-3 border-b border-white/8 p-4"><div className="grid h-10 w-10 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{(chatProfiles.find(p=>p.id===activeChat)?.display_name || chatProfiles.find(p=>p.id===activeChat)?.username || "?")[0]?.toUpperCase()}</div><div><p className="font-bold">{chatProfiles.find(p=>p.id===activeChat)?.display_name || chatProfiles.find(p=>p.id===activeChat)?.username}</p><p className="text-xs text-[#FFD83D]">@{chatProfiles.find(p=>p.id===activeChat)?.username}</p></div></div>
+              <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">{dmMessages.map(message=><div key={message.id} className={`max-w-[82%] rounded-2xl px-4 py-3 text-sm ${message.sender_id===sessionUser?.id?"ml-auto bg-[#FFD83D] text-[#171717]":"bg-white/[.08] text-white"}`}>{message.body}<p className="mt-1 text-[10px] opacity-50">{new Date(message.created_at).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})}</p></div>)}</div>
+              <form onSubmit={e=>{e.preventDefault();void sendDirectMessage();}} className="flex gap-2 border-t border-white/8 p-3"><input value={messageDraft} onChange={e=>setMessageDraft(e.target.value)} placeholder="Напиши сообщение..." className="min-w-0 flex-1 rounded-full bg-white/[.06] px-4 py-3 text-sm outline-none focus:ring-1 focus:ring-[#FFD83D]/50"/><button className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#FFD83D] text-[#171717]"><MessageCircle size={19}/></button></form></> : <div className="grid flex-1 place-items-center p-8 text-center text-sm text-white/40">Выбери пользователя слева, чтобы начать переписку.</div>}
             </div>
           </section>}
 
@@ -451,10 +575,10 @@ export default function Index() {
           {page === "profile" && <section className="mx-auto max-w-3xl px-4 py-8 sm:px-7">
             {isAdmin && <button onClick={() => setPage("admin")} className="mb-4 flex w-full items-center justify-between rounded-2xl border border-[#FFD83D]/30 bg-[#FFD83D]/[.07] p-4 text-left text-sm font-bold text-[#FFD83D]">Управление HAPPY Storage Manager <span>→</span></button>}
             <div className="rounded-[28px] border border-white/10 bg-gradient-to-br from-[#FFD83D]/10 to-transparent p-6 sm:p-8">
-              <div className="flex flex-col gap-5 sm:flex-row sm:items-center"><div className="grid h-24 w-24 place-items-center rounded-full border-4 border-[#FFD83D]/60 bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-display text-4xl font-black text-[#29200a]">Т</div><div className="min-w-0 flex-1"><h1 className="font-display text-3xl font-black">{profileName}</h1><p className="mt-1 text-sm text-white/45">@you</p><p className="mt-3 text-sm text-white/75">{profileBio}</p></div><button onClick={()=>setEditingProfile(v=>!v)} className="rounded-full border border-[#FFD83D]/50 px-5 py-2.5 text-sm font-bold text-[#FFD83D]">Редактировать</button></div>
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center"><div className="grid h-24 w-24 place-items-center rounded-full border-4 border-[#FFD83D]/60 bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-display text-4xl font-black text-[#29200a]">Т</div><div className="min-w-0 flex-1"><h1 className="font-display text-3xl font-black">{profileName}</h1><p className="mt-1 text-sm text-white/45">@{profileUsername}</p><p className="mt-3 text-sm text-white/75">{profileBio}</p></div><button onClick={()=>setEditingProfile(v=>!v)} className="rounded-full border border-[#FFD83D]/50 px-5 py-2.5 text-sm font-bold text-[#FFD83D]">Редактировать</button></div>
               <div className="mt-7 flex gap-8 border-t border-white/10 pt-5"><div><p className="text-xl font-black">0</p><p className="text-xs text-white/40">Подписки</p></div><div><p className="text-xl font-black">0</p><p className="text-xs text-white/40">Подписчики</p></div><div><p className="text-xl font-black">{videos.length-3}</p><p className="text-xs text-white/40">Видео в этой сессии</p></div></div>
             </div>
-            {editingProfile && <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[.03] p-5"><label className="block text-xs font-bold text-white/45">ИМЯ<input value={profileName} onChange={e=>setProfileName(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">О СЕБЕ<textarea value={profileBio} onChange={e=>setProfileBio(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><button onClick={()=>setEditingProfile(false)} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Сохранить</button></div>}
+            {editingProfile && <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[.03] p-5"><label className="block text-xs font-bold text-white/45">ИМЯ<input value={profileName} onChange={e=>setProfileName(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">О СЕБЕ<textarea value={profileBio} onChange={e=>setProfileBio(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><button onClick={()=>void saveProfile()} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Сохранить</button></div>}
             <div className="mt-7 flex items-center justify-between"><h2 className="text-lg font-extrabold">Твои публикации</h2><button onClick={()=>setUploadOpen(true)} className="flex items-center gap-2 rounded-full bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]"><PlusSquare size={15}/> Добавить</button></div>
             {videos.filter(v=>v.creator==="Ты").length===0?<div className="mt-4 rounded-2xl border border-dashed border-white/15 p-10 text-center"><Play className="mx-auto mb-3 text-[#FFD83D]" size={28}/><p className="font-bold">Пока нет публикаций</p><p className="mt-1 text-xs text-white/40">Твои видео появятся здесь после загрузки</p></div>:<div className="mt-4 grid grid-cols-3 gap-2">{videos.filter(v=>v.creator==="Ты").map(v=><div key={v.id} className="grid aspect-[3/4] place-items-center rounded-xl bg-gradient-to-br from-[#6b5514] to-[#191a1f] p-2 text-center text-xs">{v.caption}</div>)}</div>}
           </section>}
@@ -488,6 +612,14 @@ export default function Index() {
           <button onClick={publishDemo} disabled={publishing || !sessionUser} className="mt-4 w-full rounded-2xl bg-[#FFD83D] py-3.5 font-extrabold text-[#171717] disabled:cursor-not-allowed disabled:opacity-50">{publishing ? (uploadStatus || "Готовлю видео...") : "Опубликовать"}</button>
           <div className="mt-3 text-center text-[11px] text-white/35">Оригинал остаётся на телефоне. Лимит одного файла — 100 МБ. Если свободное место HAPPY закончится, можно отправить заявку администратору; файл потребуется выбрать повторно после одобрения.</div>
           {uploadRequests.length > 0 && <div className="mt-3 rounded-xl border border-white/10 bg-white/[.03] p-3"><p className="mb-2 text-xs font-bold text-white/70">Твои заявки</p>{uploadRequests.slice(0,3).map(request => <div key={request.id} className="flex justify-between gap-2 py-1 text-[11px]"><span className="truncate text-white/55">{request.file_name}</span><span className={request.status === "approved" ? "text-emerald-300" : request.status === "rejected" ? "text-rose-300" : "text-amber-300"}>{request.status === "pending" ? "Ожидает" : request.status === "approved" ? "Одобрено, выбери видео заново" : "Отклонено"}</span></div>)}</div>}
+        </div>
+      </div>}
+
+      {commentVideo && <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-5">
+        <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-t-[28px] border border-white/10 bg-[#1a1b20] p-5 sm:rounded-[28px]">
+          <div className="mb-4 flex items-center justify-between"><h2 className="font-display text-xl font-black">Комментарии</h2><button onClick={()=>setCommentVideo(null)} className="rounded-full bg-white/8 p-2"><X size={18}/></button></div>
+          <div className="min-h-40 flex-1 space-y-3 overflow-y-auto">{commentRows.length ? commentRows.map(row=><div key={row.id} className="rounded-xl bg-white/[.04] p-3"><p className="text-xs font-bold text-[#FFD83D]">{row.profiles?.display_name || row.profiles?.username || "Пользователь"}</p><p className="mt-1 text-sm text-white/85">{row.body}</p></div>) : <p className="py-10 text-center text-sm text-white/40">Пока нет комментариев. Начни первым.</p>}</div>
+          <form onSubmit={e=>{e.preventDefault();void submitComment();}} className="mt-4 flex gap-2"><input value={commentDraft} onChange={e=>setCommentDraft(e.target.value)} maxLength={500} placeholder="Напиши комментарий..." className="min-w-0 flex-1 rounded-full bg-white/[.06] px-4 py-3 text-sm outline-none"/><button className="rounded-full bg-[#FFD83D] px-4 text-sm font-bold text-[#171717]">Отправить</button></form>
         </div>
       </div>}
       {notice && <div className="fixed bottom-24 left-1/2 z-[60] -translate-x-1/2 rounded-full border border-white/10 bg-[#292a30] px-5 py-3 text-sm font-semibold shadow-xl">{notice}</div>}
