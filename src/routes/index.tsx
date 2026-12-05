@@ -11,6 +11,11 @@ type Video = {
   image: string; videoUrl?: string; storagePath?: string; likes: number; comments: number; sound: string; following?: boolean;
 };
 
+type UploadRequest = {
+  id: string; user_id: string; file_name: string; file_size_bytes: number;
+  caption: string; status: "pending" | "approved" | "rejected"; review_note: string; created_at: string;
+};
+
 const starterVideos: Video[] = [
   { id: 1, creator: "Mila", handle: "@mila.sun", caption: "маленькие моменты делают день ☀️", tags: ["день", "вайб"], image: "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?w=1000&q=85", likes: 24800, comments: 318, sound: "original sound · mila" },
   { id: 2, creator: "Artem", handle: "@artem.jpg", caption: "POV: наконец-то выходные", tags: ["weekend", "life"], image: "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=1000&q=85", likes: 12600, comments: 204, sound: "sunset lover · slowed" },
@@ -27,6 +32,8 @@ const navItems = [
 export default function Index() {
   const [videos, setVideos] = useState<Video[]>(starterVideos);
   const [sessionUser, setSessionUser] = useState<{ id: string; email?: string } | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [uploadRequests, setUploadRequests] = useState<UploadRequest[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [liked, setLiked] = useState<number[]>([]);
@@ -64,6 +71,24 @@ export default function Index() {
 
   useEffect(() => {
     let alive = true;
+    const loadAccountAndRequests = async () => {
+      if (!sessionUser) { setIsAdmin(false); setUploadRequests([]); return; }
+      const { data: profile } = await supabase.from("profiles").select("is_admin").eq("id", sessionUser.id).maybeSingle();
+      const admin = profile?.is_admin === true;
+      if (alive) setIsAdmin(admin);
+      let requestQuery = supabase.from("video_upload_requests")
+        .select("id,user_id,file_name,file_size_bytes,caption,status,review_note,created_at")
+        .order("created_at", { ascending: false }).limit(50);
+      if (!admin) requestQuery = requestQuery.eq("user_id", sessionUser.id);
+      const { data } = await requestQuery;
+      if (alive) setUploadRequests((data ?? []) as UploadRequest[]);
+    };
+    void loadAccountAndRequests();
+    return () => { alive = false; };
+  }, [sessionUser?.id]);
+
+  useEffect(() => {
+    let alive = true;
     const loadCloudVideos = async () => {
       const { data, error } = await supabase.from("videos")
         .select("id,user_id,storage_path,caption,hashtags,like_count,comment_count,audio_label,created_at")
@@ -91,7 +116,38 @@ export default function Index() {
 
   const toast = (message: string) => {
     setNotice(message);
-    window.setTimeout(() => setNotice(""), 2200);
+    window.setTimeout(() => setNotice(""), 3200);
+  };
+
+  const createUploadRequest = async (file: File) => {
+    if (!sessionUser) throw new Error("Сначала войди через Google");
+    const { error } = await supabase.from("video_upload_requests").insert({
+      user_id: sessionUser.id,
+      file_name: file.name.slice(0, 255),
+      mime_type: (file.type || "video/mp4").slice(0, 120),
+      file_size_bytes: file.size,
+      caption: (caption.trim() || "Моё новое видео ☀️").slice(0, 300),
+    });
+    if (error) throw error;
+    const { data } = await supabase.from("video_upload_requests")
+      .select("id,user_id,file_name,file_size_bytes,caption,status,review_note,created_at")
+      .eq("user_id", sessionUser.id).order("created_at", { ascending: false }).limit(50);
+    setUploadRequests((data ?? []) as UploadRequest[]);
+    setUploadOpen(false);
+    setCaption("");
+    setPreview("");
+    setSelectedFile(null);
+    toast("Заявка отправлена. Сохрани оригинал: после одобрения его нужно будет выбрать заново.");
+  };
+
+  const reviewUploadRequest = async (requestId: string, status: "approved" | "rejected") => {
+    const { error } = await supabase.from("video_upload_requests").update({
+      status, reviewer_id: sessionUser?.id, reviewed_at: new Date().toISOString(),
+      review_note: status === "approved" ? "Можно повторить загрузку после освобождения места." : "Заявка отклонена администратором.",
+    }).eq("id", requestId);
+    if (error) { toast("Не удалось обновить заявку: " + error.message); return; }
+    setUploadRequests(current => current.map(item => item.id === requestId ? { ...item, status } : item));
+    toast(status === "approved" ? "Повторная загрузка разрешена" : "Заявка отклонена");
   };
 
   const toggleLike = (id: number) => {
@@ -120,6 +176,14 @@ export default function Index() {
     if (!sessionUser) { toast("Сначала войди через Google"); return; }
     if (selectedFile.size > 100 * 1024 * 1024) { toast("Пока максимум 100 МБ на видео"); return; }
     setPublishing(true);
+    const { data: usedBytes, error: usageError } = await supabase.rpc("get_happy_video_storage_usage");
+    const appStorageLimit = 1024 * 1024 * 1024;
+    if (!usageError && Number(usedBytes ?? 0) + selectedFile.size > appStorageLimit) {
+      try { await createUploadRequest(selectedFile); }
+      catch (error) { toast("Не удалось отправить заявку: " + (error instanceof Error ? error.message : "ошибка")); }
+      finally { setPublishing(false); }
+      return;
+    }
     const extension = selectedFile.name.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
     const storagePath = sessionUser.id + "/" + crypto.randomUUID() + "." + extension;
     const cleanCaption = caption.trim() || "Моё новое видео ☀️";
@@ -127,7 +191,14 @@ export default function Index() {
       const { error: uploadError } = await supabase.storage.from("videos").upload(storagePath, selectedFile, {
         contentType: selectedFile.type || "video/mp4", cacheControl: "3600", upsert: false,
       });
-      if (uploadError) throw uploadError;
+      if (uploadError) {
+        const message = uploadError.message.toLowerCase();
+        if (message.includes("quota") || message.includes("storage limit") || message.includes("exceeded") || message.includes("not enough")) {
+          await createUploadRequest(selectedFile);
+          return;
+        }
+        throw uploadError;
+      }
       const { data: row, error: insertError } = await supabase.from("videos").insert({
         user_id: sessionUser.id, storage_path: storagePath, caption: cleanCaption,
         hashtags: [], audio_label: "Original sound",
@@ -172,7 +243,7 @@ export default function Index() {
             <div className="mb-2 flex items-center gap-2 text-[#FFD83D]"><Sun size={16}/><span className="text-xs font-bold uppercase tracking-[.18em]">Stay sunny</span></div>
             <p className="text-sm leading-6 text-white/55">Место, где каждый момент может стать ярче.</p>
           </div>
-          <button onClick={() => toast("Настройки появятся после подключения аккаунта")} className="mt-5 flex items-center gap-3 px-3 py-2 text-sm text-white/45"><Settings size={18}/>Настройки</button>
+          <button onClick={() => isAdmin ? setPage("admin") : toast("Настройки появятся позже")} className="mt-5 flex items-center gap-3 px-3 py-2 text-sm text-white/45"><Settings size={18}/>{isAdmin ? "Управление HAPPY" : "Настройки"}</button>
         </aside>
 
         <main className="min-w-0 flex-1">
@@ -253,6 +324,14 @@ export default function Index() {
             </div>
           </section>}
 
+          {page === "admin" && isAdmin && <section className="mx-auto max-w-4xl px-4 py-8 sm:px-7">
+            <div className="mb-6"><p className="text-xs font-bold uppercase tracking-[.2em] text-[#FFD83D]">HAPPY Storage Manager</p><h1 className="mt-2 font-display text-3xl font-black">Заявки на публикацию</h1><p className="mt-2 text-sm text-white/45">Заявки не содержат сами видео. После одобрения автору нужно повторно выбрать исходный файл, когда появится место.</p></div>
+            <div className="space-y-3">{uploadRequests.length === 0 ? <div className="rounded-2xl border border-white/10 p-8 text-center text-white/45">Заявок пока нет</div> : uploadRequests.map(request => <article key={request.id} className="rounded-2xl border border-white/10 bg-white/[.03] p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="font-bold">{request.file_name}</p><p className="mt-1 text-xs text-white/45">{(request.file_size_bytes / (1024 * 1024)).toFixed(1)} МБ · {new Date(request.created_at).toLocaleString("ru-RU")}</p><p className="mt-2 text-sm text-white/70">{request.caption}</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${request.status === "pending" ? "bg-amber-400/15 text-amber-300" : request.status === "approved" ? "bg-emerald-400/15 text-emerald-300" : "bg-rose-400/15 text-rose-300"}`}>{request.status === "pending" ? "Ожидает" : request.status === "approved" ? "Одобрено" : "Отклонено"}</span></div>
+              {request.status === "pending" && <div className="mt-4 flex gap-2"><button onClick={() => reviewUploadRequest(request.id, "approved")} className="rounded-xl bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]">Разрешить повторную загрузку</button><button onClick={() => reviewUploadRequest(request.id, "rejected")} className="rounded-xl border border-white/15 px-4 py-2 text-xs font-bold text-white/70">Отклонить</button></div>}
+            </article>)}</div>
+          </section>}
+
           {page === "profile" && <section className="mx-auto max-w-3xl px-4 py-8 sm:px-7">
             <div className="rounded-[28px] border border-white/10 bg-gradient-to-br from-[#FFD83D]/10 to-transparent p-6 sm:p-8">
               <div className="flex flex-col gap-5 sm:flex-row sm:items-center"><div className="grid h-24 w-24 place-items-center rounded-full border-4 border-[#FFD83D]/60 bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-display text-4xl font-black text-[#29200a]">Т</div><div className="min-w-0 flex-1"><h1 className="font-display text-3xl font-black">{profileName}</h1><p className="mt-1 text-sm text-white/45">@you</p><p className="mt-3 text-sm text-white/75">{profileBio}</p></div><button onClick={()=>setEditingProfile(v=>!v)} className="rounded-full border border-[#FFD83D]/50 px-5 py-2.5 text-sm font-bold text-[#FFD83D]">Редактировать</button></div>
@@ -290,7 +369,8 @@ export default function Index() {
           <input ref={fileRef} type="file" accept="video/*" className="hidden" onChange={e=>chooseFile(e.target.files?.[0])}/>
           <textarea value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Добавь подпись к видео..." className="mt-4 min-h-24 w-full resize-none rounded-2xl border border-white/10 bg-white/[.04] p-4 text-sm outline-none placeholder:text-white/30 focus:border-[#FFD83D]/50"/>
           <button onClick={publishDemo} disabled={publishing || !sessionUser} className="mt-4 w-full rounded-2xl bg-[#FFD83D] py-3.5 font-extrabold text-[#171717] disabled:cursor-not-allowed disabled:opacity-50">{publishing ? "Загружаю в облако..." : "Опубликовать"}</button>
-          <p className="mt-3 text-center text-[11px] text-white/30">Оригинал остаётся в галерее телефона. В HAPPY загружается отдельная копия. Текущий лимит облака — 100 МБ на файл; общий объём 50 ГБ пока не подключён.</p>
+          <div className="mt-3 text-center text-[11px] text-white/35">Оригинал остаётся на телефоне. Лимит одного файла — 100 МБ. Если свободное место HAPPY закончится, можно отправить заявку администратору; файл потребуется выбрать повторно после одобрения.</div>
+          {uploadRequests.length > 0 && <div className="mt-3 rounded-xl border border-white/10 bg-white/[.03] p-3"><p className="mb-2 text-xs font-bold text-white/70">Твои заявки</p>{uploadRequests.slice(0,3).map(request => <div key={request.id} className="flex justify-between gap-2 py-1 text-[11px]"><span className="truncate text-white/55">{request.file_name}</span><span className={request.status === "approved" ? "text-emerald-300" : request.status === "rejected" ? "text-rose-300" : "text-amber-300"}>{request.status === "pending" ? "Ожидает" : request.status === "approved" ? "Одобрено, выбери видео заново" : "Отклонено"}</span></div>)}</div>}
         </div>
       </div>}
       {notice && <div className="fixed bottom-24 left-1/2 z-[60] -translate-x-1/2 rounded-full border border-white/10 bg-[#292a30] px-5 py-3 text-sm font-semibold shadow-xl">{notice}</div>}
