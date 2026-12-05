@@ -237,7 +237,7 @@ export default function Index() {
 
   const visibleVideos = useMemo(() => videos.filter(v =>
     (!query || [v.creator, v.handle, v.caption, ...v.tags].join(" ").toLowerCase().includes(query.toLowerCase())) &&
-    (tab !== "following" || !sessionUser || followingIds.includes(String((v as any).userId ?? "")) || String((v as any).userId ?? "") === sessionUser.id)
+    (tab !== "following" || (!!sessionUser && (followingIds.includes(String((v as any).userId ?? "")) || String((v as any).userId ?? "") === sessionUser.id)))
   ), [videos, query, tab, followingIds, sessionUser?.id]);
 
   const toast = (message: string) => {
@@ -546,7 +546,7 @@ export default function Index() {
             <div className="mb-5 flex items-center gap-3 overflow-x-auto pb-2 scrollbar-none">
               {["Тренды", "Юмор", "Музыка", "Игры", "Путешествия", "Животные"].map((tag, i) => <button key={tag} onClick={() => setQuery(tag === "Тренды" ? "" : tag)} className="shrink-0 rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-xs font-semibold text-white/65 hover:border-[#FFD83D]/50 hover:text-[#FFD83D]">{i === 0 ? "✦ " : "# "}{tag}</button>)}
             </div>
-            {visibleVideos.length === 0 && <div className="rounded-3xl border border-white/10 p-10 text-center text-white/50">Ничего не найдено. Попробуй другой запрос.</div>}
+            {visibleVideos.length === 0 && <div className="rounded-3xl border border-white/10 p-10 text-center text-white/50">{tab === "following" && !sessionUser ? "Войди через Google, чтобы видеть видео авторов, на которых подписан." : "Ничего не найдено. Попробуй другой запрос."}</div>}
             <div className="space-y-6">
               {visibleVideos.map((video, index) => <article key={video.id} className="overflow-hidden rounded-[28px] border border-white/8 bg-[#191a1f]">
                 <div className="flex items-center justify-between px-4 py-3.5">
@@ -558,7 +558,7 @@ export default function Index() {
                 </div>
                 <div className="relative aspect-[4/4.5] max-h-[620px] overflow-hidden bg-[#26272d]">
                   {video.videoUrl ? <video src={video.videoUrl} controls playsInline muted={muted} className="h-full w-full object-cover"/> : video.image ? <img src={video.image} alt="" className="h-full w-full object-cover"/> : <div className="grid h-full place-items-center bg-gradient-to-br from-[#5a4811] to-[#171717]"><Play size={56} className="text-[#FFD83D]"/></div>}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/5"/>
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/5"/>
                   <button onClick={() => setMuted(!muted)} className="absolute right-4 top-4 rounded-full bg-black/35 p-2.5 text-white backdrop-blur"><span className="sr-only">Звук</span>{muted ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button>
                   <div className="absolute bottom-4 left-4 right-20 text-shadow-soft">
                     <p className="mb-2 text-sm font-semibold">{video.caption}</p>
