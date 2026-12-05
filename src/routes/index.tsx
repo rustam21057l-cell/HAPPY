@@ -160,6 +160,7 @@ export default function Index() {
   const [commentDraft, setCommentDraft] = useState("");
   const [profileUsername, setProfileUsername] = useState("guest");
   const [followingIds, setFollowingIds] = useState<string[]>([]);
+  const [profileStats, setProfileStats] = useState({ followers: 0, following: 0, posts: 0 });
   const [notifications, setNotifications] = useState<{id:string;type:string;created_at:string;read_at:string|null;profiles?:{username:string;display_name:string}}[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -218,6 +219,21 @@ export default function Index() {
     void loadCloudVideos();
     return () => { alive = false; };
   }, [sessionUser?.id]);
+
+  useEffect(() => {
+    if (!sessionUser) { setProfileStats({ followers: 0, following: 0, posts: 0 }); return; }
+    let alive = true;
+    const loadProfileStats = async () => {
+      const [followers, following, posts] = await Promise.all([
+        (supabase as any).from("follows").select("follower_id", { count: "exact", head: true }).eq("following_id", sessionUser.id).eq("status", "accepted"),
+        (supabase as any).from("follows").select("following_id", { count: "exact", head: true }).eq("follower_id", sessionUser.id).eq("status", "accepted"),
+        (supabase as any).from("videos").select("id", { count: "exact", head: true }).eq("user_id", sessionUser.id),
+      ]);
+      if (alive) setProfileStats({ followers: followers.count ?? 0, following: following.count ?? 0, posts: posts.count ?? 0 });
+    };
+    void loadProfileStats();
+    return () => { alive = false; };
+  }, [sessionUser?.id, followingIds.length, videos.length]);
 
   const visibleVideos = useMemo(() => videos.filter(v =>
     (!query || [v.creator, v.handle, v.caption, ...v.tags].join(" ").toLowerCase().includes(query.toLowerCase())) &&
@@ -541,7 +557,7 @@ export default function Index() {
                   <button onClick={() => toast("Дополнительные действия скоро появятся")} className="rounded-full p-2 text-white/45 hover:bg-white/8"><MoreHorizontal/></button>
                 </div>
                 <div className="relative aspect-[4/4.5] max-h-[620px] overflow-hidden bg-[#26272d]">
-                  {video.videoUrl ? <video src={video.videoUrl} controls playsInline className="h-full w-full object-cover"/> : video.image ? <img src={video.image} alt="" className="h-full w-full object-cover"/> : <div className="grid h-full place-items-center bg-gradient-to-br from-[#5a4811] to-[#171717]"><Play size={56} className="text-[#FFD83D]"/></div>}
+                  {video.videoUrl ? <video src={video.videoUrl} controls playsInline muted={muted} className="h-full w-full object-cover"/> : video.image ? <img src={video.image} alt="" className="h-full w-full object-cover"/> : <div className="grid h-full place-items-center bg-gradient-to-br from-[#5a4811] to-[#171717]"><Play size={56} className="text-[#FFD83D]"/></div>}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/5"/>
                   <button onClick={() => setMuted(!muted)} className="absolute right-4 top-4 rounded-full bg-black/35 p-2.5 text-white backdrop-blur"><span className="sr-only">Звук</span>{muted ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button>
                   <div className="absolute bottom-4 left-4 right-20 text-shadow-soft">
@@ -601,12 +617,12 @@ export default function Index() {
             {isAdmin && <button onClick={() => setPage("admin")} className="mb-4 flex w-full items-center justify-between rounded-2xl border border-[#FFD83D]/30 bg-[#FFD83D]/[.07] p-4 text-left text-sm font-bold text-[#FFD83D]">Управление HAPPY Storage Manager <span>→</span></button>}
             <div className="rounded-[28px] border border-white/10 bg-gradient-to-br from-[#FFD83D]/10 to-transparent p-6 sm:p-8">
               <div className="flex flex-col gap-5 sm:flex-row sm:items-center"><div className="grid h-24 w-24 place-items-center rounded-full border-4 border-[#FFD83D]/60 bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-display text-4xl font-black text-[#29200a]">Т</div><div className="min-w-0 flex-1"><h1 className="font-display text-3xl font-black">{profileName}</h1><p className="mt-1 text-sm text-white/45">@{profileUsername}</p><p className="mt-3 text-sm text-white/75">{profileBio}</p></div><button onClick={()=>setEditingProfile(v=>!v)} className="rounded-full border border-[#FFD83D]/50 px-5 py-2.5 text-sm font-bold text-[#FFD83D]">Редактировать</button></div>
-              <div className="mt-7 flex gap-8 border-t border-white/10 pt-5"><div><p className="text-xl font-black">0</p><p className="text-xs text-white/40">Подписки</p></div><div><p className="text-xl font-black">0</p><p className="text-xs text-white/40">Подписчики</p></div><div><p className="text-xl font-black">{videos.length-3}</p><p className="text-xs text-white/40">Видео в этой сессии</p></div></div>
+              <div className="mt-7 flex gap-8 border-t border-white/10 pt-5"><div><p className="text-xl font-black">{profileStats.following}</p><p className="text-xs text-white/40">Подписки</p></div><div><p className="text-xl font-black">{profileStats.followers}</p><p className="text-xs text-white/40">Подписчики</p></div><div><p className="text-xl font-black">{profileStats.posts}</p><p className="text-xs text-white/40">Видео</p></div></div>
             </div>
             {sessionUser && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[.03] p-4"><div><p className="text-sm font-bold">Аккаунт HAPPY</p><p className="text-xs text-white/45">{sessionUser.email || profileUsername}</p></div><button onClick={async()=>{await supabase.auth.signOut();setPage("home");toast("Ты вышел из аккаунта");}} className="rounded-full border border-white/15 px-4 py-2 text-xs font-bold text-white/70">Выйти</button></div>}
             {editingProfile && <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[.03] p-5"><label className="block text-xs font-bold text-white/45">ИМЯ<input value={profileName} onChange={e=>setProfileName(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">О СЕБЕ<textarea value={profileBio} onChange={e=>setProfileBio(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><button onClick={()=>void saveProfile()} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Сохранить</button></div>}
             <div className="mt-7 flex items-center justify-between"><h2 className="text-lg font-extrabold">Твои публикации</h2><button onClick={()=>setUploadOpen(true)} className="flex items-center gap-2 rounded-full bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]"><PlusSquare size={15}/> Добавить</button></div>
-            {videos.filter(v=>v.creator==="Ты").length===0?<div className="mt-4 rounded-2xl border border-dashed border-white/15 p-10 text-center"><Play className="mx-auto mb-3 text-[#FFD83D]" size={28}/><p className="font-bold">Пока нет публикаций</p><p className="mt-1 text-xs text-white/40">Твои видео появятся здесь после загрузки</p></div>:<div className="mt-4 grid grid-cols-3 gap-2">{videos.filter(v=>v.creator==="Ты").map(v=><div key={v.id} className="grid aspect-[3/4] place-items-center rounded-xl bg-gradient-to-br from-[#6b5514] to-[#191a1f] p-2 text-center text-xs">{v.caption}</div>)}</div>}
+            {videos.filter(v=>v.userId===sessionUser?.id).length===0?<div className="mt-4 rounded-2xl border border-dashed border-white/15 p-10 text-center"><Play className="mx-auto mb-3 text-[#FFD83D]" size={28}/><p className="font-bold">Пока нет публикаций</p><p className="mt-1 text-xs text-white/40">Твои видео появятся здесь после загрузки</p></div>:<div className="mt-4 grid grid-cols-3 gap-2">{videos.filter(v=>v.userId===sessionUser?.id).map(v=><div key={v.id} className="relative aspect-[3/4] overflow-hidden rounded-xl bg-gradient-to-br from-[#6b5514] to-[#191a1f]">{v.videoUrl ? <video src={v.videoUrl} muted playsInline className="h-full w-full object-cover"/> : v.image ? <img src={v.image} alt="" className="h-full w-full object-cover"/> : null}<div className="absolute inset-x-0 bottom-0 bg-black/55 p-2 text-[10px]">{v.caption}</div></div>)}</div>}
           </section>}
         </main>
 
