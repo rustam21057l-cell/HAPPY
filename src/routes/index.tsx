@@ -153,7 +153,7 @@ export default function Index() {
   const [editingProfile, setEditingProfile] = useState(false);
   const [messageDraft, setMessageDraft] = useState("");
   const [activeChat, setActiveChat] = useState("");
-  const [chatProfiles, setChatProfiles] = useState<{id:string;username:string;display_name:string}[]>([]);
+  const [chatProfiles, setChatProfiles] = useState<{id:string;username:string;display_name:string;avatarUrl:string}[]>([]);
   const [dmMessages, setDmMessages] = useState<{id:string;sender_id:string;recipient_id:string;body:string;created_at:string}[]>([]);
   const [commentVideo, setCommentVideo] = useState<Video | null>(null);
   const [commentRows, setCommentRows] = useState<{id:string;body:string;created_at:string;user_id:string;profiles?:{username:string;display_name:string}}[]>([]);
@@ -370,12 +370,18 @@ export default function Index() {
   }, [sessionUser?.id]);
 
   useEffect(() => {
-    if (!sessionUser) { setChatProfiles([]); setDmMessages([]); return; }
     let alive = true;
     const loadProfiles = async () => {
       const { data } = await (supabase as any).from("profiles")
-        .select("id,username,display_name").neq("id", sessionUser.id).order("username").limit(100);
-      if (alive) setChatProfiles(data ?? []);
+        .select("id,username,display_name,avatar_path").order("username").limit(100);
+      if (alive) setChatProfiles((data ?? [])
+        .filter((person:any) => person.id !== sessionUser?.id)
+        .map((person:any) => ({
+          id: person.id,
+          username: person.username,
+          display_name: person.display_name,
+          avatarUrl: person.avatar_path ? supabase.storage.from("avatars").getPublicUrl(person.avatar_path).data.publicUrl : "",
+        })));
     };
     void loadProfiles();
     return () => { alive = false; };
@@ -656,7 +662,7 @@ export default function Index() {
               ].map(([tag,count,gradient])=><button key={tag} onClick={()=>{setQuery(tag.slice(1));setPage("home");}} className={`rounded-2xl border border-white/10 bg-gradient-to-br ${gradient} p-4 text-left transition hover:-translate-y-0.5`}><Hash className="mb-5 text-[#FFD83D]" size={20}/><p className="font-display text-xl font-black">{tag}</p><p className="mt-1 text-xs text-white/45">{count}</p></button>)}
             </div>
             <h2 className="mb-4 text-lg font-extrabold">Авторы, которых стоит открыть</h2>
-            <div className="space-y-3">{chatProfiles.length === 0 ? <p className="rounded-2xl border border-white/10 p-5 text-sm text-white/45">{sessionUser ? "Пока нет других пользователей HAPPY." : "Войди через Google, чтобы находить авторов."}</p> : chatProfiles.map(person=><div key={person.id} className="flex items-center gap-3 rounded-2xl border border-white/8 bg-white/[.035] p-3"><div className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{(person.display_name || person.username)[0]?.toUpperCase()}</div><div className="min-w-0 flex-1"><p className="font-bold">{person.display_name || person.username}</p><p className="text-xs text-white/40">@{person.username}</p></div><button onClick={()=>void toggleFollow(person.id)} className={`rounded-full px-4 py-2 text-xs font-extrabold ${followingIds.includes(person.id)?"border border-white/15 text-white/65":"bg-[#FFD83D] text-[#171717]"}`}>{followingIds.includes(person.id)?"Вы подписаны":"Подписаться"}</button></div>)}</div>
+            <div className="space-y-3">{chatProfiles.filter(person => !query || (person.username + " " + person.display_name).toLowerCase().includes(query.toLowerCase().replace(/^@/, ""))).length === 0 ? <p className="rounded-2xl border border-white/10 p-5 text-sm text-white/45">Подходящих авторов пока нет.</p> : chatProfiles.filter(person => !query || (person.username + " " + person.display_name).toLowerCase().includes(query.toLowerCase().replace(/^@/, ""))).map(person=><div key={person.id} className="flex items-center gap-3 rounded-2xl border border-white/8 bg-white/[.035] p-3"><div className="grid h-12 w-12 overflow-hidden place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{person.avatarUrl ? <img src={person.avatarUrl} alt="" className="h-full w-full object-cover"/> : (person.display_name || person.username)[0]?.toUpperCase()}</div><div className="min-w-0 flex-1"><p className="font-bold">{person.display_name || person.username}</p><p className="text-xs text-white/40">@{person.username}</p></div><button onClick={()=>void toggleFollow(person.id)} className={`rounded-full px-4 py-2 text-xs font-extrabold ${followingIds.includes(person.id)?"border border-white/15 text-white/65":"bg-[#FFD83D] text-[#171717]"}`}>{followingIds.includes(person.id)?"Вы подписаны":"Подписаться"}</button></div>)}</div>
           </section>}
 
           {page === "inbox" && <section className="mx-auto grid max-w-5xl gap-4 px-3 py-5 sm:grid-cols-[280px_1fr] sm:px-6">
