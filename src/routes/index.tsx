@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
 import {
   Home, Compass, PlusSquare, MessageCircle, UserRound, Search, Bell,
   Heart, MessageSquare, Share2, Bookmark, Volume2, VolumeX, MoreHorizontal,
@@ -6,8 +7,8 @@ import {
 } from "lucide-react";
 
 type Video = {
-  id: number; creator: string; handle: string; caption: string; tags: string[];
-  image: string; likes: number; comments: number; sound: string; following?: boolean;
+  id: number | string; creator: string; handle: string; caption: string; tags: string[];
+  image: string; videoUrl?: string; storagePath?: string; likes: number; comments: number; sound: string; following?: boolean;
 };
 
 const starterVideos: Video[] = [
@@ -24,7 +25,10 @@ const navItems = [
 ];
 
 export default function Index() {
-  const [videos, setVideos] = useState(starterVideos);
+  const [videos, setVideos] = useState<Video[]>(starterVideos);
+  const [sessionUser, setSessionUser] = useState<{ id: string; email?: string } | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [publishing, setPublishing] = useState(false);
   const [liked, setLiked] = useState<number[]>([]);
   const [saved, setSaved] = useState<number[]>([]);
   const [tab, setTab] = useState<"for-you" | "following">("for-you");
@@ -47,6 +51,40 @@ export default function Index() {
   ]);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    let alive = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (alive) setSessionUser(data.session?.user ? { id: data.session.user.id, email: data.session.user.email } : null);
+    });
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (alive) setSessionUser(session?.user ? { id: session.user.id, email: session.user.email } : null);
+    });
+    return () => { alive = false; authListener.subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const loadCloudVideos = async () => {
+      const { data, error } = await supabase.from("videos")
+        .select("id,user_id,storage_path,caption,hashtags,like_count,comment_count,audio_label,created_at")
+        .order("created_at", { ascending: false }).limit(30);
+      if (error || !data?.length) return;
+      const paths = data.map((item) => item.storage_path);
+      const { data: signed, error: signedError } = await supabase.storage.from("videos").createSignedUrls(paths, 3600);
+      if (signedError || !signed) return;
+      const urlByPath = new Map(signed.map((item) => [item.path, item.signedUrl]));
+      const cloudItems: Video[] = data.map((item) => ({
+        id: item.id, creator: "HAPPY user", handle: "@happy_user", caption: item.caption,
+        tags: item.hashtags ?? [], image: "", videoUrl: urlByPath.get(item.storage_path) ?? undefined,
+        storagePath: item.storage_path, likes: item.like_count ?? 0,
+        comments: item.comment_count ?? 0, sound: item.audio_label ?? "Original sound",
+      })).filter((item) => !!item.videoUrl);
+      if (alive && cloudItems.length) setVideos((current) => [...cloudItems, ...current.filter((item) => !cloudItems.some((cloud) => cloud.id === item.id))]);
+    };
+    void loadCloudVideos();
+    return () => { alive = false; };
+  }, [sessionUser?.id]);
+
   const visibleVideos = useMemo(() => videos.filter(v =>
     !query || [v.creator, v.handle, v.caption, ...v.tags].join(" ").toLowerCase().includes(query.toLowerCase())
   ), [videos, query]);
@@ -66,14 +104,51 @@ export default function Index() {
     if (!file) return;
     if (!file.type.startsWith("video/")) { toast("Выбери видеофайл"); return; }
     if (preview) URL.revokeObjectURL(preview);
+    setSelectedFile(file);
     setPreview(URL.createObjectURL(file));
   };
 
-  const publishDemo = () => {
-    if (!preview) { toast("Сначала выбери видео"); return; }
-    setVideos(current => [{ id: Date.now(), creator: "Ты", handle: "@you", caption: caption || "Моё новое видео ☀️", tags: ["new"], image: "", likes: 0, comments: 0, sound: "original sound · you" }, ...current]);
-    setUploadOpen(false); setCaption(""); setPreview("");
-    toast("Видео добавлено в локальную ленту");
+  const signInWithGoogle = async () => {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google", options: { redirectTo: window.location.origin },
+    });
+    if (error) toast("Не удалось войти: " + error.message);
+  };
+
+  const publishDemo = async () => {
+    if (!selectedFile) { toast("Сначала выбери видео"); return; }
+    if (!sessionUser) { toast("Сначала войди через Google"); return; }
+    if (selectedFile.size > 100 * 1024 * 1024) { toast("Пока максимум 100 МБ на видео"); return; }
+    setPublishing(true);
+    const extension = selectedFile.name.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
+    const storagePath = sessionUser.id + "/" + crypto.randomUUID() + "." + extension;
+    const cleanCaption = caption.trim() || "Моё новое видео ☀️";
+    try {
+      const { error: uploadError } = await supabase.storage.from("videos").upload(storagePath, selectedFile, {
+        contentType: selectedFile.type || "video/mp4", cacheControl: "3600", upsert: false,
+      });
+      if (uploadError) throw uploadError;
+      const { data: row, error: insertError } = await supabase.from("videos").insert({
+        user_id: sessionUser.id, storage_path: storagePath, caption: cleanCaption,
+        hashtags: [], audio_label: "Original sound",
+      }).select("id,like_count,comment_count").single();
+      if (insertError) {
+        await supabase.storage.from("videos").remove([storagePath]);
+        throw insertError;
+      }
+      const { data: signed, error: signedError } = await supabase.storage.from("videos").createSignedUrl(storagePath, 3600);
+      if (signedError) throw signedError;
+      setVideos(current => [{
+        id: row.id, creator: "Ты", handle: "@you", caption: cleanCaption, tags: [], image: "",
+        videoUrl: signed.signedUrl, storagePath, likes: row.like_count ?? 0,
+        comments: row.comment_count ?? 0, sound: "Original sound",
+      }, ...current]);
+      setUploadOpen(false); setCaption(""); setPreview(""); setSelectedFile(null);
+      toast("Видео загружено в облако HAPPY ☀️");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Неизвестная ошибка";
+      toast("Ошибка публикации: " + message);
+    } finally { setPublishing(false); }
   };
 
   return (
@@ -129,7 +204,7 @@ export default function Index() {
                   <button onClick={() => toast("Дополнительные действия скоро появятся")} className="rounded-full p-2 text-white/45 hover:bg-white/8"><MoreHorizontal/></button>
                 </div>
                 <div className="relative aspect-[4/4.5] max-h-[620px] overflow-hidden bg-[#26272d]">
-                  {video.image ? <img src={video.image} alt="" className="h-full w-full object-cover"/> : <div className="grid h-full place-items-center bg-gradient-to-br from-[#5a4811] to-[#171717]"><Play size={56} className="text-[#FFD83D]"/></div>}
+                  {video.videoUrl ? <video src={video.videoUrl} controls playsInline className="h-full w-full object-cover"/> : video.image ? <img src={video.image} alt="" className="h-full w-full object-cover"/> : <div className="grid h-full place-items-center bg-gradient-to-br from-[#5a4811] to-[#171717]"><Play size={56} className="text-[#FFD83D]"/></div>}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/5"/>
                   <button onClick={() => setMuted(!muted)} className="absolute right-4 top-4 rounded-full bg-black/35 p-2.5 text-white backdrop-blur"><span className="sr-only">Звук</span>{muted ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button>
                   <div className="absolute bottom-4 left-4 right-20 text-shadow-soft">
@@ -208,13 +283,14 @@ export default function Index() {
       {uploadOpen && <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-5">
         <div className="w-full max-w-lg rounded-t-[28px] border border-white/10 bg-[#1a1b20] p-5 sm:rounded-[28px]">
           <div className="mb-5 flex items-center justify-between"><h2 className="font-display text-2xl font-black">Новое видео</h2><button onClick={()=>{setUploadOpen(false);setPreview("");}} className="rounded-full bg-white/8 p-2"><X size={18}/></button></div>
+          {!sessionUser && <div className="mb-4 rounded-2xl border border-[#FFD83D]/25 bg-[#FFD83D]/[.06] p-4 text-center"><p className="mb-3 text-sm text-white/70">Чтобы публиковать видео в общей ленте, войди через Google.</p><button onClick={signInWithGoogle} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Войти через Google</button></div>}
           <button onClick={()=>fileRef.current?.click()} className="flex min-h-44 w-full flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[#FFD83D]/40 bg-[#FFD83D]/[.06] text-[#FFD83D]">
             {preview ? <video src={preview} controls className="max-h-64 max-w-full rounded-xl"/> : <><Upload size={30}/><span className="font-bold">Выбрать видео</span><span className="text-xs text-white/40">MP4, MOV и другие видеофайлы</span></>}
           </button>
           <input ref={fileRef} type="file" accept="video/*" className="hidden" onChange={e=>chooseFile(e.target.files?.[0])}/>
           <textarea value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Добавь подпись к видео..." className="mt-4 min-h-24 w-full resize-none rounded-2xl border border-white/10 bg-white/[.04] p-4 text-sm outline-none placeholder:text-white/30 focus:border-[#FFD83D]/50"/>
-          <button onClick={publishDemo} className="mt-4 w-full rounded-2xl bg-[#FFD83D] py-3.5 font-extrabold text-[#171717]">Опубликовать</button>
-          <p className="mt-3 text-center text-[11px] text-white/30">Пока публикация сохраняется только в этой сессии. Для общей ленты подключим хранилище.</p>
+          <button onClick={publishDemo} disabled={publishing || !sessionUser} className="mt-4 w-full rounded-2xl bg-[#FFD83D] py-3.5 font-extrabold text-[#171717] disabled:cursor-not-allowed disabled:opacity-50">{publishing ? "Загружаю в облако..." : "Опубликовать"}</button>
+          <p className="mt-3 text-center text-[11px] text-white/30">Видео сохраняется в облачном хранилище HAPPY. Сейчас лимит проекта — 100 МБ на файл.</p>
         </div>
       </div>}
       {notice && <div className="fixed bottom-24 left-1/2 z-[60] -translate-x-1/2 rounded-full border border-white/10 bg-[#292a30] px-5 py-3 text-sm font-semibold shadow-xl">{notice}</div>}
