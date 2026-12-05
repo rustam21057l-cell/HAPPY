@@ -35,6 +35,16 @@ export default function Index() {
   const [caption, setCaption] = useState("");
   const [preview, setPreview] = useState("");
   const [notice, setNotice] = useState("");
+  const [profileName, setProfileName] = useState("Твой профиль");
+  const [profileBio, setProfileBio] = useState("Лови хорошие моменты ☀️");
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [messageDraft, setMessageDraft] = useState("");
+  const [activeChat, setActiveChat] = useState("mila");
+  const [messages, setMessages] = useState([
+    { id: 1, chat: "mila", mine: false, text: "Привет! Добро пожаловать в HAPPY ☀️" },
+    { id: 2, chat: "mila", mine: true, text: "Спасибо! Здесь классно" },
+    { id: 3, chat: "artem", mine: false, text: "Зацени новый ролик 😎" },
+  ]);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const visibleVideos = useMemo(() => videos.filter(v =>
@@ -139,11 +149,43 @@ export default function Index() {
             <button onClick={() => setUploadOpen(true)} className="fixed bottom-24 right-5 z-20 grid h-14 w-14 place-items-center rounded-2xl bg-[#FFD83D] text-[#171717] shadow-[0_8px_35px_#ffd83d44] lg:hidden"><PlusSquare size={25}/></button>
           </div>}
 
-          {page !== "home" && <section className="mx-auto max-w-2xl px-6 py-16 text-center">
-            <div className="mx-auto mb-5 grid h-16 w-16 place-items-center rounded-3xl bg-[#FFD83D]/12 text-[#FFD83D]"><Sun size={30}/></div>
-            <h1 className="font-display text-3xl font-black">{page === "explore" ? "Интересное" : page === "inbox" ? "Сообщения" : "Твой профиль"}</h1>
-            <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-white/45">{page === "explore" ? "Здесь будут тренды, авторы и видео, которые стоит увидеть." : page === "inbox" ? "Личные сообщения появятся после подключения аккаунтов и базы данных." : "Твой профиль, публикации и подписчики будут здесь."}</p>
-            <button onClick={() => setPage("home")} className="mt-7 rounded-full bg-[#FFD83D] px-6 py-3 text-sm font-extrabold text-[#171717]">Вернуться в ленту</button>
+          {page === "explore" && <section className="mx-auto max-w-3xl px-4 py-7 sm:px-7">
+            <div className="mb-7"><p className="text-xs font-bold uppercase tracking-[.2em] text-[#FFD83D]">Открой новое</p><h1 className="mt-2 font-display text-3xl font-black sm:text-4xl">Интересное</h1><p className="mt-2 text-sm text-white/45">Видео и темы, которые сейчас обсуждают</p></div>
+            <div className="mb-7 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {[
+                ["#happyday","24,8 тыс. публикаций","from-amber-300/30 to-orange-500/10"],
+                ["#юмор","18,2 тыс. публикаций","from-fuchsia-400/25 to-violet-500/10"],
+                ["#музыка","12,1 тыс. публикаций","from-cyan-300/20 to-blue-500/10"],
+                ["#игры","9,6 тыс. публикаций","from-emerald-300/20 to-green-600/10"],
+                ["#путешествия","8,4 тыс. публикаций","from-sky-300/20 to-indigo-500/10"],
+                ["#животные","6,9 тыс. публикаций","from-rose-300/20 to-pink-500/10"]
+              ].map(([tag,count,gradient])=><button key={tag} onClick={()=>{setQuery(tag.slice(1));setPage("home");}} className={`rounded-2xl border border-white/10 bg-gradient-to-br ${gradient} p-4 text-left transition hover:-translate-y-0.5`}><Hash className="mb-5 text-[#FFD83D]" size={20}/><p className="font-display text-xl font-black">{tag}</p><p className="mt-1 text-xs text-white/45">{count}</p></button>)}
+            </div>
+            <h2 className="mb-4 text-lg font-extrabold">Авторы, которых стоит открыть</h2>
+            <div className="space-y-3">{[{name:"Mila",handle:"@mila.sun",desc:"Красивые моменты каждый день"},{name:"Artem",handle:"@artem.jpg",desc:"Видео, игры и немного хаоса"},{name:"Sofi",handle:"@sofi.vibes",desc:"Музыка и солнечный вайб"}].map((person,i)=><div key={person.handle} className="flex items-center gap-3 rounded-2xl border border-white/8 bg-white/[.035] p-3"><div className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{person.name[0]}</div><div className="min-w-0 flex-1"><p className="font-bold">{person.name}</p><p className="text-xs text-white/40">{person.handle} · {person.desc}</p></div><button onClick={e=>{e.currentTarget.textContent="Вы подписаны";e.currentTarget.classList.add("opacity-50");}} className="rounded-full bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]">Подписаться</button></div>)}</div>
+          </section>}
+
+          {page === "inbox" && <section className="mx-auto grid max-w-5xl gap-4 px-3 py-5 sm:grid-cols-[280px_1fr] sm:px-6">
+            <div className="overflow-hidden rounded-3xl border border-white/10 bg-white/[.025]">
+              <div className="border-b border-white/8 p-5"><p className="text-xs font-bold uppercase tracking-[.18em] text-[#FFD83D]">HAPPY chat</p><h1 className="mt-1 font-display text-2xl font-black">Сообщения</h1></div>
+              {[{id:"mila",name:"Mila",last:"Спасибо! Здесь классно",time:"сейчас"},{id:"artem",name:"Artem",last:"Зацени новый ролик 😎",time:"12:40"},{id:"sofi",name:"Sofi",last:"Отправила тебе видео",time:"вчера"}].map((chat,i)=><button key={chat.id} onClick={()=>setActiveChat(chat.id)} className={`flex w-full items-center gap-3 border-b border-white/5 p-4 text-left ${activeChat===chat.id?"bg-[#FFD83D]/10":"hover:bg-white/[.04]"}`}><div className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{chat.name[0]}</div><div className="min-w-0 flex-1"><div className="flex justify-between gap-2"><p className="font-bold">{chat.name}</p><span className="text-[10px] text-white/30">{chat.time}</span></div><p className="truncate text-xs text-white/40">{chat.last}</p></div></button>)}
+            </div>
+            <div className="flex min-h-[520px] flex-col overflow-hidden rounded-3xl border border-white/10 bg-white/[.025]">
+              <div className="flex items-center gap-3 border-b border-white/8 p-4"><div className="grid h-10 w-10 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{activeChat==="mila"?"M":activeChat==="artem"?"A":"S"}</div><div><p className="font-bold">{activeChat==="mila"?"Mila":activeChat==="artem"?"Artem":"Sofi"}</p><p className="text-xs text-[#FFD83D]">В HAPPY</p></div></div>
+              <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">{messages.filter(m=>m.chat===activeChat).map(m=><div key={m.id} className={`max-w-[82%] rounded-2xl px-4 py-3 text-sm ${m.mine?"ml-auto bg-[#FFD83D] text-[#171717]":"bg-white/[.08] text-white"}`}>{m.text}</div>)}</div>
+              <form onSubmit={e=>{e.preventDefault();if(!messageDraft.trim())return;setMessages(ms=>[...ms,{id:Date.now(),chat:activeChat,mine:true,text:messageDraft.trim()}]);setMessageDraft("");}} className="flex gap-2 border-t border-white/8 p-3"><input value={messageDraft} onChange={e=>setMessageDraft(e.target.value)} placeholder="Напиши сообщение..." className="min-w-0 flex-1 rounded-full bg-white/[.06] px-4 py-3 text-sm outline-none focus:ring-1 focus:ring-[#FFD83D]/50"/><button className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#FFD83D] text-[#171717]"><MessageCircle size={19}/></button></form>
+              <p className="px-4 pb-3 text-center text-[10px] text-white/25">Демо-чат: сообщения пока видны только в этой сессии</p>
+            </div>
+          </section>}
+
+          {page === "profile" && <section className="mx-auto max-w-3xl px-4 py-8 sm:px-7">
+            <div className="rounded-[28px] border border-white/10 bg-gradient-to-br from-[#FFD83D]/10 to-transparent p-6 sm:p-8">
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center"><div className="grid h-24 w-24 place-items-center rounded-full border-4 border-[#FFD83D]/60 bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-display text-4xl font-black text-[#29200a]">Т</div><div className="min-w-0 flex-1"><h1 className="font-display text-3xl font-black">{profileName}</h1><p className="mt-1 text-sm text-white/45">@you</p><p className="mt-3 text-sm text-white/75">{profileBio}</p></div><button onClick={()=>setEditingProfile(v=>!v)} className="rounded-full border border-[#FFD83D]/50 px-5 py-2.5 text-sm font-bold text-[#FFD83D]">Редактировать</button></div>
+              <div className="mt-7 flex gap-8 border-t border-white/10 pt-5"><div><p className="text-xl font-black">0</p><p className="text-xs text-white/40">Подписки</p></div><div><p className="text-xl font-black">0</p><p className="text-xs text-white/40">Подписчики</p></div><div><p className="text-xl font-black">{videos.length-3}</p><p className="text-xs text-white/40">Видео в этой сессии</p></div></div>
+            </div>
+            {editingProfile && <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[.03] p-5"><label className="block text-xs font-bold text-white/45">ИМЯ<input value={profileName} onChange={e=>setProfileName(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">О СЕБЕ<textarea value={profileBio} onChange={e=>setProfileBio(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><button onClick={()=>setEditingProfile(false)} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Сохранить</button></div>}
+            <div className="mt-7 flex items-center justify-between"><h2 className="text-lg font-extrabold">Твои публикации</h2><button onClick={()=>setUploadOpen(true)} className="flex items-center gap-2 rounded-full bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]"><PlusSquare size={15}/> Добавить</button></div>
+            {videos.filter(v=>v.creator==="Ты").length===0?<div className="mt-4 rounded-2xl border border-dashed border-white/15 p-10 text-center"><Play className="mx-auto mb-3 text-[#FFD83D]" size={28}/><p className="font-bold">Пока нет публикаций</p><p className="mt-1 text-xs text-white/40">Твои видео появятся здесь после загрузки</p></div>:<div className="mt-4 grid grid-cols-3 gap-2">{videos.filter(v=>v.creator==="Ты").map(v=><div key={v.id} className="grid aspect-[3/4] place-items-center rounded-xl bg-gradient-to-br from-[#6b5514] to-[#191a1f] p-2 text-center text-xs">{v.caption}</div>)}</div>}
           </section>}
         </main>
 
