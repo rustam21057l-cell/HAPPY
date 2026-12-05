@@ -55,7 +55,7 @@ export const profileSchema = z.object({
 /** Private contact details must never be shown publicly. */
 export function containsContactDetails(text: string): boolean {
   const email = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
-  const phone = /(?:\+?\d[\s().-]?){8,}/;
+  const phone = /(?:\+?\d[\s().-]*){7,}\d/;
   return email.test(text) || phone.test(text);
 }
 
