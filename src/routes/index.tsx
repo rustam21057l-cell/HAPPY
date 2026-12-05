@@ -449,6 +449,7 @@ export default function Index() {
 
   const submitReport = async () => {
     if (!sessionUser || !reportVideo) { toast("Войди, чтобы отправить жалобу"); return; }
+    if (!reportVideo.userId) { toast("Демо-видео нельзя отправить на модерацию"); setReportVideo(null); return; }
     const { error } = await (supabase as any).from("reports").insert({
       reporter_id: sessionUser.id,
       target_type: "video",
@@ -602,7 +603,7 @@ export default function Index() {
                   </div>
                   <div className="relative">
                     <button onClick={() => setActionVideo(current => current === String(video.id) ? null : String(video.id))} className="rounded-full p-2 text-white/45 hover:bg-white/8" aria-label="Действия с видео"><MoreHorizontal/></button>
-                    {actionVideo === String(video.id) && <div className="absolute right-0 top-10 z-20 min-w-48 rounded-xl border border-white/10 bg-[#25262c] p-2 shadow-xl"><button onClick={() => { setReportVideo(video); setActionVideo(null); }} className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-white/10">Пожаловаться на видео</button><button onClick={() => void blockCreator(video)} disabled={!video.userId || video.userId === sessionUser?.id} className="w-full rounded-lg px-3 py-2 text-left text-xs text-rose-300 hover:bg-white/10 disabled:opacity-40">Заблокировать автора</button></div>}
+                    {actionVideo === String(video.id) && <div className="absolute right-0 top-10 z-20 min-w-48 rounded-xl border border-white/10 bg-[#25262c] p-2 shadow-xl"><button onClick={() => { setReportVideo(video); setActionVideo(null); }} disabled={!video.userId} className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-white/10 disabled:opacity-40">Пожаловаться на видео</button><button onClick={() => void blockCreator(video)} disabled={!video.userId || video.userId === sessionUser?.id} className="w-full rounded-lg px-3 py-2 text-left text-xs text-rose-300 hover:bg-white/10 disabled:opacity-40">Заблокировать автора</button></div>}
                   </div>
                 </div>
                 <div className="relative aspect-[4/4.5] max-h-[620px] overflow-hidden bg-[#26272d]">
