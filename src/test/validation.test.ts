@@ -25,10 +25,11 @@ describe("publishing rules", () => {
     expect(publishSchema.safeParse({ caption: "Hi", hashtags: ["no-dash"] }).success).toBe(false);
   });
 
-  it("only accepts MP4, WebM or MOV up to 50 MB", () => {
+  it("only accepts MP4, WebM or MOV up to 100 MB", () => {
     expect(validateVideoFile({ type: "video/mp4", size: 1024 })).toBeNull();
     expect(validateVideoFile({ type: "image/png", size: 1024 })).not.toBeNull();
-    expect(validateVideoFile({ type: "video/mp4", size: 51 * 1024 * 1024 })).not.toBeNull();
+    expect(validateVideoFile({ type: "video/mp4", size: 99 * 1024 * 1024 })).toBeNull();
+    expect(validateVideoFile({ type: "video/mp4", size: 101 * 1024 * 1024 })).not.toBeNull();
   });
 });
 
