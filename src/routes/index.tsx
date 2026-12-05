@@ -16,6 +16,106 @@ type UploadRequest = {
   caption: string; status: "pending" | "approved" | "rejected"; review_note: string; created_at: string;
 };
 
+
+
+async function compressVideoForUpload(file: File): Promise<File> {
+  if (file.size < 12 * 1024 * 1024 || typeof MediaRecorder === "undefined") return file;
+
+  const video = document.createElement("video");
+  video.preload = "auto";
+  video.playsInline = true;
+  video.muted = false;
+  const objectUrl = URL.createObjectURL(file);
+  const cleanup = (streams: MediaStream[] = []) => {
+    streams.forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(objectUrl);
+  };
+
+  try {
+    const metadataReady = new Promise<void>((resolve, reject) => {
+      video.onloadedmetadata = () => resolve();
+      video.onerror = () => reject(new Error("Не удалось прочитать видео"));
+    });
+    video.src = objectUrl;
+    video.load();
+    const firstPlay = video.play();
+    await metadataReady;
+    await firstPlay;
+    video.pause();
+    if (video.currentTime !== 0) {
+      await new Promise<void>((resolve) => {
+        video.addEventListener("seeked", () => resolve(), { once: true });
+        video.currentTime = 0;
+      });
+    }
+
+    const captureVideo = video as HTMLVideoElement & {
+      captureStream?: () => MediaStream;
+      mozCaptureStream?: () => MediaStream;
+    };
+    const sourceStream = captureVideo.captureStream?.() ?? captureVideo.mozCaptureStream?.();
+    if (!sourceStream || sourceStream.getAudioTracks().length === 0 || typeof MediaRecorder.isTypeSupported !== "function") {
+      cleanup(sourceStream ? [sourceStream] : []);
+      return file;
+    }
+
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1280 / video.videoWidth, 720 / video.videoHeight);
+    canvas.width = Math.max(2, Math.floor(video.videoWidth * scale / 2) * 2);
+    canvas.height = Math.max(2, Math.floor(video.videoHeight * scale / 2) * 2);
+    const context = canvas.getContext("2d");
+    if (!context || typeof canvas.captureStream !== "function") {
+      cleanup([sourceStream]);
+      return file;
+    }
+
+    const outputStream = canvas.captureStream(24);
+    sourceStream.getAudioTracks().forEach((track) => outputStream.addTrack(track));
+    const mimeType = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]
+      .find((candidate) => MediaRecorder.isTypeSupported(candidate));
+    if (!mimeType) {
+      cleanup([sourceStream, outputStream]);
+      return file;
+    }
+
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 30;
+    const targetBitrate = Math.max(450_000, Math.min(1_600_000, Math.floor((file.size * 8 / duration) * 0.72)));
+    const recorder = new MediaRecorder(outputStream, {
+      mimeType,
+      videoBitsPerSecond: targetBitrate,
+      audioBitsPerSecond: 96_000,
+    });
+    const chunks: BlobPart[] = [];
+    const result = await new Promise<Blob>((resolve, reject) => {
+      let animationFrame = 0;
+      recorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
+      recorder.onerror = () => reject(new Error("Не удалось сжать видео"));
+      recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+      const drawFrame = () => {
+        if (video.readyState >= 2) context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        if (!video.ended && recorder.state === "recording") animationFrame = requestAnimationFrame(drawFrame);
+      };
+      recorder.start(1000);
+      void video.play().then(() => drawFrame()).catch(reject);
+      video.onended = () => {
+        cancelAnimationFrame(animationFrame);
+        if (recorder.state === "recording") recorder.stop();
+      };
+    });
+
+    cleanup([sourceStream, outputStream]);
+    if (result.size >= file.size * 0.98) return file;
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "happy-video";
+    return new File([result], baseName + ".webm", { type: "video/webm", lastModified: Date.now() });
+  } catch {
+    cleanup();
+    return file;
+  }
+}
+
 const starterVideos: Video[] = [
   { id: 1, creator: "Mila", handle: "@mila.sun", caption: "маленькие моменты делают день ☀️", tags: ["день", "вайб"], image: "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?w=1000&q=85", likes: 24800, comments: 318, sound: "original sound · mila" },
   { id: 2, creator: "Artem", handle: "@artem.jpg", caption: "POV: наконец-то выходные", tags: ["weekend", "life"], image: "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=1000&q=85", likes: 12600, comments: 204, sound: "sunset lover · slowed" },
@@ -36,6 +136,8 @@ export default function Index() {
   const [uploadRequests, setUploadRequests] = useState<UploadRequest[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState("");
+  const [storageUsedBytes, setStorageUsedBytes] = useState<number | null>(null);
   const [liked, setLiked] = useState<number[]>([]);
   const [saved, setSaved] = useState<number[]>([]);
   const [tab, setTab] = useState<"for-you" | "following">("for-you");
@@ -76,6 +178,8 @@ export default function Index() {
       const { data: profile } = await supabase.from("profiles").select("is_admin").eq("id", sessionUser.id).maybeSingle();
       const admin = profile?.is_admin === true;
       if (alive) setIsAdmin(admin);
+      const { data: usageBytes } = await supabase.rpc("get_happy_video_storage_usage");
+      if (alive && usageBytes !== null && usageBytes !== undefined) setStorageUsedBytes(Number(usageBytes));
       let requestQuery = supabase.from("video_upload_requests")
         .select("id,user_id,file_name,file_size_bytes,caption,status,review_note,created_at")
         .order("created_at", { ascending: false }).limit(50);
@@ -176,20 +280,32 @@ export default function Index() {
     if (!sessionUser) { toast("Сначала войди через Google"); return; }
     if (selectedFile.size > 100 * 1024 * 1024) { toast("Пока максимум 100 МБ на видео"); return; }
     setPublishing(true);
-    const { data: usedBytes, error: usageError } = await supabase.rpc("get_happy_video_storage_usage");
-    const appStorageLimit = 1024 * 1024 * 1024;
-    if (!usageError && Number(usedBytes ?? 0) + selectedFile.size > appStorageLimit) {
-      try { await createUploadRequest(selectedFile); }
-      catch (error) { toast("Не удалось отправить заявку: " + (error instanceof Error ? error.message : "ошибка")); }
-      finally { setPublishing(false); }
-      return;
-    }
-    const extension = selectedFile.name.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
-    const storagePath = sessionUser.id + "/" + crypto.randomUUID() + "." + extension;
-    const cleanCaption = caption.trim() || "Моё новое видео ☀️";
+    let uploadFile = selectedFile;
     try {
-      const { error: uploadError } = await supabase.storage.from("videos").upload(storagePath, selectedFile, {
-        contentType: selectedFile.type || "video/mp4", cacheControl: "3600", upsert: false,
+      if (selectedFile.size >= 12 * 1024 * 1024) {
+        setUploadStatus("Сжимаю видео без потери звука...");
+        uploadFile = await compressVideoForUpload(selectedFile);
+        if (uploadFile.size < selectedFile.size) {
+          toast("Видео уменьшено: " + (selectedFile.size / (1024 * 1024)).toFixed(1) + " → " + (uploadFile.size / (1024 * 1024)).toFixed(1) + " МБ");
+        }
+      }
+      setUploadStatus("Проверяю свободное место...");
+      const { data: usedBytes, error: usageError } = await supabase.rpc("get_happy_video_storage_usage");
+      if (usageError || usedBytes === null || usedBytes === undefined) {
+        toast("Не удалось проверить свободное место. Попробуй позже.");
+        return;
+      }
+      const appStorageLimit = 1024 * 1024 * 1024;
+      if (Number(usedBytes) + uploadFile.size > appStorageLimit) {
+        await createUploadRequest(selectedFile);
+        return;
+      }
+      const extension = uploadFile.name.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
+      const storagePath = sessionUser.id + "/" + crypto.randomUUID() + "." + extension;
+      const cleanCaption = caption.trim() || "Моё новое видео ☀️";
+      setUploadStatus("Загружаю в HAPPY Cloud...");
+      const { error: uploadError } = await supabase.storage.from("videos").upload(storagePath, uploadFile, {
+        contentType: uploadFile.type || "video/mp4", cacheControl: "3600", upsert: false,
       });
       if (uploadError) {
         const message = uploadError.message.toLowerCase();
@@ -219,7 +335,7 @@ export default function Index() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Неизвестная ошибка";
       toast("Ошибка публикации: " + message);
-    } finally { setPublishing(false); }
+    } finally { setPublishing(false); setUploadStatus(""); }
   };
 
   return (
@@ -325,7 +441,7 @@ export default function Index() {
           </section>}
 
           {page === "admin" && isAdmin && <section className="mx-auto max-w-4xl px-4 py-8 sm:px-7">
-            <div className="mb-6"><p className="text-xs font-bold uppercase tracking-[.2em] text-[#FFD83D]">HAPPY Storage Manager</p><h1 className="mt-2 font-display text-3xl font-black">Заявки на публикацию</h1><p className="mt-2 text-sm text-white/45">Заявки не содержат сами видео. После одобрения автору нужно повторно выбрать исходный файл, когда появится место.</p></div>
+            <div className="mb-6"><p className="text-xs font-bold uppercase tracking-[.2em] text-[#FFD83D]">HAPPY Storage Manager</p><h1 className="mt-2 font-display text-3xl font-black">Заявки на публикацию</h1><p className="mt-2 text-sm text-white/45">Заявки не содержат сами видео. После одобрения автору нужно повторно выбрать исходный файл, когда появится место.</p>{storageUsedBytes !== null && <div className="mt-4 rounded-2xl border border-white/10 bg-white/[.03] p-4"><div className="mb-2 flex justify-between text-xs text-white/60"><span>Использовано Supabase</span><span>{(storageUsedBytes / (1024 * 1024)).toFixed(1)} МБ / 1024 МБ</span></div><div className="h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-[#FFD83D]" style={{ width: Math.min(100, storageUsedBytes / (1024 * 1024 * 1024) * 100) + "%" }}/></div></div>}</div>
             <div className="space-y-3">{uploadRequests.length === 0 ? <div className="rounded-2xl border border-white/10 p-8 text-center text-white/45">Заявок пока нет</div> : uploadRequests.map(request => <article key={request.id} className="rounded-2xl border border-white/10 bg-white/[.03] p-4">
               <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="font-bold">{request.file_name}</p><p className="mt-1 text-xs text-white/45">{(request.file_size_bytes / (1024 * 1024)).toFixed(1)} МБ · {new Date(request.created_at).toLocaleString("ru-RU")}</p><p className="mt-2 text-sm text-white/70">{request.caption}</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${request.status === "pending" ? "bg-amber-400/15 text-amber-300" : request.status === "approved" ? "bg-emerald-400/15 text-emerald-300" : "bg-rose-400/15 text-rose-300"}`}>{request.status === "pending" ? "Ожидает" : request.status === "approved" ? "Одобрено" : "Отклонено"}</span></div>
               {request.status === "pending" && <div className="mt-4 flex gap-2"><button onClick={() => reviewUploadRequest(request.id, "approved")} className="rounded-xl bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]">Разрешить повторную загрузку</button><button onClick={() => reviewUploadRequest(request.id, "rejected")} className="rounded-xl border border-white/15 px-4 py-2 text-xs font-bold text-white/70">Отклонить</button></div>}
@@ -369,7 +485,7 @@ export default function Index() {
           </button>
           <input ref={fileRef} type="file" accept="video/*" className="hidden" onChange={e=>chooseFile(e.target.files?.[0])}/>
           <textarea value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Добавь подпись к видео..." className="mt-4 min-h-24 w-full resize-none rounded-2xl border border-white/10 bg-white/[.04] p-4 text-sm outline-none placeholder:text-white/30 focus:border-[#FFD83D]/50"/>
-          <button onClick={publishDemo} disabled={publishing || !sessionUser} className="mt-4 w-full rounded-2xl bg-[#FFD83D] py-3.5 font-extrabold text-[#171717] disabled:cursor-not-allowed disabled:opacity-50">{publishing ? "Загружаю в облако..." : "Опубликовать"}</button>
+          <button onClick={publishDemo} disabled={publishing || !sessionUser} className="mt-4 w-full rounded-2xl bg-[#FFD83D] py-3.5 font-extrabold text-[#171717] disabled:cursor-not-allowed disabled:opacity-50">{publishing ? (uploadStatus || "Готовлю видео...") : "Опубликовать"}</button>
           <div className="mt-3 text-center text-[11px] text-white/35">Оригинал остаётся на телефоне. Лимит одного файла — 100 МБ. Если свободное место HAPPY закончится, можно отправить заявку администратору; файл потребуется выбрать повторно после одобрения.</div>
           {uploadRequests.length > 0 && <div className="mt-3 rounded-xl border border-white/10 bg-white/[.03] p-3"><p className="mb-2 text-xs font-bold text-white/70">Твои заявки</p>{uploadRequests.slice(0,3).map(request => <div key={request.id} className="flex justify-between gap-2 py-1 text-[11px]"><span className="truncate text-white/55">{request.file_name}</span><span className={request.status === "approved" ? "text-emerald-300" : request.status === "rejected" ? "text-rose-300" : "text-amber-300"}>{request.status === "pending" ? "Ожидает" : request.status === "approved" ? "Одобрено, выбери видео заново" : "Отклонено"}</span></div>)}</div>}
         </div>
