@@ -473,11 +473,8 @@ export default function Index() {
     toast("Пользователь заблокирован. Его видео и сообщения скрыты.");
   };
 
-  const signInWithGoogle = async () => {
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google", options: { redirectTo: window.location.origin },
-    });
-    if (error) toast("Не удалось войти: " + error.message);
+  const signInWithGoogle = () => {
+    window.location.assign("/auth");
   };
 
   const publishDemo = async () => {
