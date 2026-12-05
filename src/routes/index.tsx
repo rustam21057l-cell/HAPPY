@@ -166,6 +166,7 @@ export default function Index() {
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [profileStats, setProfileStats] = useState({ followers: 0, following: 0, posts: 0 });
   const [notifications, setNotifications] = useState<{id:string;type:string;created_at:string;read_at:string|null;profiles?:{username:string;display_name:string}}[]>([]);
+  const [notificationUnreadCount, setNotificationUnreadCount] = useState(0);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const avatarFileRef = useRef<HTMLInputElement>(null);
@@ -342,6 +343,22 @@ export default function Index() {
   };
 
   useEffect(() => {
+    if (!sessionUser) { setNotificationUnreadCount(0); return; }
+    let alive = true;
+    const loadUnreadCount = async () => {
+      const { count } = await (supabase as any).from("notifications")
+        .select("id", { count: "exact", head: true }).eq("user_id", sessionUser.id).is("read_at", null);
+      if (alive) setNotificationUnreadCount(count ?? 0);
+    };
+    void loadUnreadCount();
+    const channel = supabase.channel("happy-notifications-" + sessionUser.id)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: "user_id=eq." + sessionUser.id }, () => {
+        if (alive) setNotificationUnreadCount(current => current + 1);
+      }).subscribe();
+    return () => { alive = false; void supabase.removeChannel(channel); };
+  }, [sessionUser?.id]);
+
+  useEffect(() => {
     if (!sessionUser) { setLiked([]); setSaved([]); setFollowingIds([]); return; }
     let alive = true;
     const loadPersonalData = async () => {
@@ -459,6 +476,7 @@ export default function Index() {
       await (supabase as any).from("notifications").update({ read_at: new Date().toISOString() }).in("id", unread);
       setNotifications(current => current.map(item => unread.includes(item.id) ? { ...item, read_at: new Date().toISOString() } : item));
     }
+    setNotificationUnreadCount(0);
   };
 
   const toggleFollow = async (targetId: string) => {
@@ -604,7 +622,7 @@ export default function Index() {
               <Search size={17}/><input value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") setPage("explore"); }} placeholder="Поиск видео, людей и тегов" className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35"/>
             </label>
             {!sessionUser && <button onClick={signInWithGoogle} className="ml-2 rounded-full bg-[#FFD83D] px-3 py-2 text-xs font-extrabold text-[#171717]">Войти</button>}
-            <button onClick={() => void openNotifications()} className="ml-3 rounded-full p-2.5 text-white/65 hover:bg-white/8"><Bell size={20}/></button>
+            <button onClick={() => void openNotifications()} className="relative ml-3 rounded-full p-2.5 text-white/65 hover:bg-white/8"><Bell size={20}/>{notificationUnreadCount > 0 && <span className="absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-[#FFD83D] px-1 text-[9px] font-black text-[#171717]">{notificationUnreadCount > 9 ? "9+" : notificationUnreadCount}</span>}</button>
           </header>
 
           {page === "home" && <div className="mx-auto max-w-[760px] px-3 pb-24 pt-5 sm:px-7">
