@@ -9,7 +9,7 @@ import {
 
 type Video = {
   id: number | string; userId?: string; creator: string; handle: string; caption: string; tags: string[];
-  image: string; videoUrl?: string; storagePath?: string; createdAt?: string; likes: number; comments: number; sound: string; following?: boolean;
+  image: string; videoUrl?: string; storagePath?: string; createdAt?: string; avatarUrl?: string; likes: number; comments: number; sound: string; following?: boolean;
 };
 
 type UploadRequest = {
@@ -206,7 +206,7 @@ export default function Index() {
     let alive = true;
     const loadCloudVideos = async () => {
       const { data, error } = await (supabase as any).from("videos")
-        .select("id,user_id,storage_path,caption,hashtags,like_count,comment_count,audio_label,created_at,profiles!videos_user_id_fkey(username,display_name)")
+        .select("id,user_id,storage_path,caption,hashtags,like_count,comment_count,audio_label,created_at,profiles!videos_user_id_fkey(username,display_name,avatar_path)")
         .order("created_at", { ascending: false }).limit(30);
       if (error || !data?.length) return;
       const paths = data.map((item) => item.storage_path);
@@ -215,7 +215,9 @@ export default function Index() {
       const urlByPath = new Map(signed.map((item) => [item.path, item.signedUrl]));
       const cloudItems: Video[] = data.map((item) => ({
         id: item.id, userId: item.user_id, creator: item.profiles?.display_name || item.profiles?.username || "HAPPY user",
-        handle: "@" + (item.profiles?.username || "happy_user"), caption: item.caption,
+        handle: "@" + (item.profiles?.username || "happy_user"),
+        avatarUrl: item.profiles?.avatar_path ? supabase.storage.from("avatars").getPublicUrl(item.profiles.avatar_path).data.publicUrl : "",
+        caption: item.caption,
         tags: item.hashtags ?? [], image: "", videoUrl: urlByPath.get(item.storage_path) ?? undefined,
         storagePath: item.storage_path, createdAt: item.created_at, likes: item.like_count ?? 0,
         comments: item.comment_count ?? 0, sound: item.audio_label ?? "Original sound",
@@ -638,7 +640,7 @@ export default function Index() {
               {visibleVideos.map((video, index) => <article key={video.id} className="overflow-hidden rounded-[28px] border border-white/8 bg-[#191a1f]">
                 <div className="flex items-center justify-between px-4 py-3.5">
                   <div className="flex items-center gap-3">
-                    <div className="grid h-10 w-10 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] text-sm font-black text-[#29200a]">{video.creator.slice(0,1)}</div>
+                    <div className="grid h-10 w-10 overflow-hidden place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] text-sm font-black text-[#29200a]">{video.avatarUrl ? <img src={video.avatarUrl} alt="" className="h-full w-full object-cover"/> : video.creator.slice(0,1)}</div>
                     <div><p className="text-sm font-bold">{video.creator}</p><p className="text-xs text-white/40">{video.handle} · {video.createdAt ? new Date(video.createdAt).toLocaleDateString("ru-RU") : "только что"}</p></div>
                   </div>
                   <div className="relative">
