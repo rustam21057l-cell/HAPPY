@@ -57,7 +57,7 @@ async function compressVideoForUpload(file: File): Promise<File> {
       mozCaptureStream?: () => MediaStream;
     };
     const sourceStream = captureVideo.captureStream?.() ?? captureVideo.mozCaptureStream?.();
-    if (!sourceStream || sourceStream.getAudioTracks().length === 0 || typeof MediaRecorder.isTypeSupported !== "function") {
+    if (!sourceStream || typeof MediaRecorder.isTypeSupported !== "function") {
       cleanup(sourceStream ? [sourceStream] : []);
       return file;
     }
@@ -443,7 +443,6 @@ export default function Index() {
   const publishDemo = async () => {
     if (!selectedFile) { toast("Сначала выбери видео"); return; }
     if (!sessionUser) { toast("Сначала войди через Google"); return; }
-    if (selectedFile.size > 100 * 1024 * 1024) { toast("Пока максимум 100 МБ на видео"); return; }
     setPublishing(true);
     let uploadFile = selectedFile;
     try {
@@ -453,6 +452,10 @@ export default function Index() {
         if (uploadFile.size < selectedFile.size) {
           toast("Видео уменьшено: " + (selectedFile.size / (1024 * 1024)).toFixed(1) + " → " + (uploadFile.size / (1024 * 1024)).toFixed(1) + " МБ");
         }
+      }
+      if (uploadFile.size > 100 * 1024 * 1024) {
+        toast("После сжатия видео всё ещё больше лимита 100 МБ. Выбери файл поменьше.");
+        return;
       }
       setUploadStatus("Проверяю свободное место...");
       const { data: usedBytes, error: usageError } = await supabase.rpc("get_happy_video_storage_usage");
@@ -652,7 +655,7 @@ export default function Index() {
           <input ref={fileRef} type="file" accept="video/*" className="hidden" onChange={e=>chooseFile(e.target.files?.[0])}/>
           <textarea value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Добавь подпись к видео..." className="mt-4 min-h-24 w-full resize-none rounded-2xl border border-white/10 bg-white/[.04] p-4 text-sm outline-none placeholder:text-white/30 focus:border-[#FFD83D]/50"/>
           <button onClick={publishDemo} disabled={publishing || !sessionUser} className="mt-4 w-full rounded-2xl bg-[#FFD83D] py-3.5 font-extrabold text-[#171717] disabled:cursor-not-allowed disabled:opacity-50">{publishing ? (uploadStatus || "Готовлю видео...") : "Опубликовать"}</button>
-          <div className="mt-3 text-center text-[11px] text-white/35">Оригинал остаётся на телефоне. Лимит одного файла — 100 МБ. Если свободное место HAPPY закончится, можно отправить заявку администратору; файл потребуется выбрать повторно после одобрения.</div>
+          <div className="mt-3 text-center text-[11px] text-white/35">Оригинал остаётся на телефоне. После сжатия лимит одного файла — 100 МБ. Если свободное место HAPPY закончится, можно отправить заявку администратору; файл потребуется выбрать повторно после одобрения.</div>
           {uploadRequests.length > 0 && <div className="mt-3 rounded-xl border border-white/10 bg-white/[.03] p-3"><p className="mb-2 text-xs font-bold text-white/70">Твои заявки</p>{uploadRequests.slice(0,3).map(request => <div key={request.id} className="flex justify-between gap-2 py-1 text-[11px]"><span className="truncate text-white/55">{request.file_name}</span><span className={request.status === "approved" ? "text-emerald-300" : request.status === "rejected" ? "text-rose-300" : "text-amber-300"}>{request.status === "pending" ? "Ожидает" : request.status === "approved" ? "Одобрено, выбери видео заново" : "Отклонено"}</span></div>)}</div>}
         </div>
       </div>}
