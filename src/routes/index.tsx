@@ -9,7 +9,7 @@ import {
 
 type Video = {
   id: number | string; userId?: string; creator: string; handle: string; caption: string; tags: string[];
-  image: string; videoUrl?: string; storagePath?: string; likes: number; comments: number; sound: string; following?: boolean;
+  image: string; videoUrl?: string; storagePath?: string; createdAt?: string; likes: number; comments: number; sound: string; following?: boolean;
 };
 
 type UploadRequest = {
@@ -217,7 +217,7 @@ export default function Index() {
         id: item.id, userId: item.user_id, creator: item.profiles?.display_name || item.profiles?.username || "HAPPY user",
         handle: "@" + (item.profiles?.username || "happy_user"), caption: item.caption,
         tags: item.hashtags ?? [], image: "", videoUrl: urlByPath.get(item.storage_path) ?? undefined,
-        storagePath: item.storage_path, likes: item.like_count ?? 0,
+        storagePath: item.storage_path, createdAt: item.created_at, likes: item.like_count ?? 0,
         comments: item.comment_count ?? 0, sound: item.audio_label ?? "Original sound",
       })).filter((item) => !!item.videoUrl);
       if (alive && cloudItems.length) setVideos((current) => [...cloudItems, ...current.filter((item) => !cloudItems.some((cloud) => cloud.id === item.id))]);
@@ -579,7 +579,7 @@ export default function Index() {
       if (signedError) throw signedError;
       setVideos(current => [{
         id: row.id, userId: sessionUser.id, creator: profileName || "Ты", handle: "@" + profileUsername, caption: cleanCaption, tags: [], image: "",
-        videoUrl: signed.signedUrl, storagePath, likes: row.like_count ?? 0,
+        videoUrl: signed.signedUrl, storagePath, createdAt: new Date().toISOString(), likes: row.like_count ?? 0,
         comments: row.comment_count ?? 0, sound: "Original sound",
       }, ...current]);
       setUploadOpen(false); setCaption(""); setPreview(""); setSelectedFile(null);
@@ -639,7 +639,7 @@ export default function Index() {
                 <div className="flex items-center justify-between px-4 py-3.5">
                   <div className="flex items-center gap-3">
                     <div className="grid h-10 w-10 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] text-sm font-black text-[#29200a]">{video.creator.slice(0,1)}</div>
-                    <div><p className="text-sm font-bold">{video.creator}</p><p className="text-xs text-white/40">{video.handle} · {index + 1} ч. назад</p></div>
+                    <div><p className="text-sm font-bold">{video.creator}</p><p className="text-xs text-white/40">{video.handle} · {video.createdAt ? new Date(video.createdAt).toLocaleDateString("ru-RU") : "только что"}</p></div>
                   </div>
                   <div className="relative">
                     <button onClick={() => setActionVideo(current => current === String(video.id) ? null : String(video.id))} className="rounded-full p-2 text-white/45 hover:bg-white/8" aria-label="Действия с видео"><MoreHorizontal/></button>
