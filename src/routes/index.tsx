@@ -389,6 +389,17 @@ export default function Index() {
     toast("Профиль сохранён ☀️");
   };
 
+  const toggleFollow = async (targetId: string) => {
+    if (!sessionUser) { toast("Войди через Google, чтобы подписываться"); return; }
+    if (targetId === sessionUser.id) return;
+    const isFollowing = followingIds.includes(targetId);
+    const result = isFollowing
+      ? await (supabase as any).from("follows").delete().eq("follower_id", sessionUser.id).eq("following_id", targetId)
+      : await (supabase as any).from("follows").insert({ follower_id: sessionUser.id, following_id: targetId });
+    if (result.error) { toast("Не удалось изменить подписку: " + result.error.message); return; }
+    setFollowingIds(current => isFollowing ? current.filter(id => id !== targetId) : [...current, targetId]);
+  };
+
   const signInWithGoogle = async () => {
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google", options: { redirectTo: window.location.origin },
@@ -447,7 +458,7 @@ export default function Index() {
       const { data: signed, error: signedError } = await supabase.storage.from("videos").createSignedUrl(storagePath, 3600);
       if (signedError) throw signedError;
       setVideos(current => [{
-        id: row.id, creator: "Ты", handle: "@you", caption: cleanCaption, tags: [], image: "",
+        id: row.id, userId: sessionUser.id, creator: profileName || "Ты", handle: "@" + profileUsername, caption: cleanCaption, tags: [], image: "",
         videoUrl: signed.signedUrl, storagePath, likes: row.like_count ?? 0,
         comments: row.comment_count ?? 0, sound: "Original sound",
       }, ...current]);
@@ -549,7 +560,7 @@ export default function Index() {
               ].map(([tag,count,gradient])=><button key={tag} onClick={()=>{setQuery(tag.slice(1));setPage("home");}} className={`rounded-2xl border border-white/10 bg-gradient-to-br ${gradient} p-4 text-left transition hover:-translate-y-0.5`}><Hash className="mb-5 text-[#FFD83D]" size={20}/><p className="font-display text-xl font-black">{tag}</p><p className="mt-1 text-xs text-white/45">{count}</p></button>)}
             </div>
             <h2 className="mb-4 text-lg font-extrabold">Авторы, которых стоит открыть</h2>
-            <div className="space-y-3">{[{name:"Mila",handle:"@mila.sun",desc:"Красивые моменты каждый день"},{name:"Artem",handle:"@artem.jpg",desc:"Видео, игры и немного хаоса"},{name:"Sofi",handle:"@sofi.vibes",desc:"Музыка и солнечный вайб"}].map((person,i)=><div key={person.handle} className="flex items-center gap-3 rounded-2xl border border-white/8 bg-white/[.035] p-3"><div className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{person.name[0]}</div><div className="min-w-0 flex-1"><p className="font-bold">{person.name}</p><p className="text-xs text-white/40">{person.handle} · {person.desc}</p></div><button onClick={e=>{e.currentTarget.textContent="Вы подписаны";e.currentTarget.classList.add("opacity-50");}} className="rounded-full bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]">Подписаться</button></div>)}</div>
+            <div className="space-y-3">{chatProfiles.length === 0 ? <p className="rounded-2xl border border-white/10 p-5 text-sm text-white/45">{sessionUser ? "Пока нет других пользователей HAPPY." : "Войди через Google, чтобы находить авторов."}</p> : chatProfiles.map(person=><div key={person.id} className="flex items-center gap-3 rounded-2xl border border-white/8 bg-white/[.035] p-3"><div className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] font-black text-[#29200a]">{(person.display_name || person.username)[0]?.toUpperCase()}</div><div className="min-w-0 flex-1"><p className="font-bold">{person.display_name || person.username}</p><p className="text-xs text-white/40">@{person.username}</p></div><button onClick={()=>void toggleFollow(person.id)} className={`rounded-full px-4 py-2 text-xs font-extrabold ${followingIds.includes(person.id)?"border border-white/15 text-white/65":"bg-[#FFD83D] text-[#171717]"}`}>{followingIds.includes(person.id)?"Вы подписаны":"Подписаться"}</button></div>)}</div>
           </section>}
 
           {page === "inbox" && <section className="mx-auto grid max-w-5xl gap-4 px-3 py-5 sm:grid-cols-[280px_1fr] sm:px-6">
