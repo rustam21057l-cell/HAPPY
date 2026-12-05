@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import {
   Home, Compass, PlusSquare, MessageCircle, UserRound, Search, Bell,
@@ -679,3 +680,5 @@ export default function Index() {
     </div>
   );
 }
+
+export const Route = createFileRoute("/")({ component: Index });
