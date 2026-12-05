@@ -160,6 +160,10 @@ export default function Index() {
   const [commentVideo, setCommentVideo] = useState<Video | null>(null);
   const [commentRows, setCommentRows] = useState<{id:string;body:string;created_at:string;user_id:string;profiles?:{username:string;display_name:string}}[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
+  const [actionVideo, setActionVideo] = useState<string | null>(null);
+  const [reportVideo, setReportVideo] = useState<Video | null>(null);
+  const [reportReason, setReportReason] = useState("spam");
+  const [reportDetails, setReportDetails] = useState("");
   const [profileUsername, setProfileUsername] = useState("guest");
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [profileStats, setProfileStats] = useState({ followers: 0, following: 0, posts: 0 });
@@ -443,6 +447,35 @@ export default function Index() {
     setFollowingIds(current => isFollowing ? current.filter(id => id !== targetId) : [...current, targetId]);
   };
 
+  const submitReport = async () => {
+    if (!sessionUser || !reportVideo) { toast("Войди, чтобы отправить жалобу"); return; }
+    const { error } = await (supabase as any).from("reports").insert({
+      reporter_id: sessionUser.id,
+      target_type: "video",
+      target_id: String(reportVideo.id),
+      reason: reportReason,
+      details: reportDetails.trim().slice(0, 500),
+    });
+    if (error) { toast("Не удалось отправить жалобу: " + error.message); return; }
+    setReportVideo(null);
+    setReportDetails("");
+    setReportReason("spam");
+    toast("Жалоба отправлена модераторам HAPPY");
+  };
+
+  const blockCreator = async (video: Video) => {
+    if (!sessionUser || !video.userId) { toast("Нельзя заблокировать демо-автора"); return; }
+    if (video.userId === sessionUser.id) { toast("Себя блокировать не надо 🙂"); return; }
+    const { error } = await (supabase as any).from("blocks").insert({ blocker_id: sessionUser.id, blocked_id: video.userId });
+    if (error && !String(error.message).toLowerCase().includes("duplicate")) { toast("Не удалось заблокировать пользователя: " + error.message); return; }
+    setVideos(current => current.filter(item => item.userId !== video.userId));
+    setFollowingIds(current => current.filter(id => id !== video.userId));
+    setChatProfiles(current => current.filter(person => person.id !== video.userId));
+    if (activeChat === video.userId) setActiveChat("");
+    setActionVideo(null);
+    toast("Пользователь заблокирован. Его видео и сообщения скрыты.");
+  };
+
   const signInWithGoogle = async () => {
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google", options: { redirectTo: window.location.origin },
@@ -567,7 +600,10 @@ export default function Index() {
                     <div className="grid h-10 w-10 place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] text-sm font-black text-[#29200a]">{video.creator.slice(0,1)}</div>
                     <div><p className="text-sm font-bold">{video.creator}</p><p className="text-xs text-white/40">{video.handle} · {index + 1} ч. назад</p></div>
                   </div>
-                  <button onClick={() => toast("Дополнительные действия скоро появятся")} className="rounded-full p-2 text-white/45 hover:bg-white/8"><MoreHorizontal/></button>
+                  <div className="relative">
+                    <button onClick={() => setActionVideo(current => current === String(video.id) ? null : String(video.id))} className="rounded-full p-2 text-white/45 hover:bg-white/8" aria-label="Действия с видео"><MoreHorizontal/></button>
+                    {actionVideo === String(video.id) && <div className="absolute right-0 top-10 z-20 min-w-48 rounded-xl border border-white/10 bg-[#25262c] p-2 shadow-xl"><button onClick={() => { setReportVideo(video); setActionVideo(null); }} className="w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-white/10">Пожаловаться на видео</button><button onClick={() => void blockCreator(video)} disabled={!video.userId || video.userId === sessionUser?.id} className="w-full rounded-lg px-3 py-2 text-left text-xs text-rose-300 hover:bg-white/10 disabled:opacity-40">Заблокировать автора</button></div>}
+                  </div>
                 </div>
                 <div className="relative aspect-[4/4.5] max-h-[620px] overflow-hidden bg-[#26272d]">
                   {video.videoUrl ? <video src={video.videoUrl} controls playsInline muted={muted} className="h-full w-full object-cover"/> : video.image ? <img src={video.image} alt="" className="h-full w-full object-cover"/> : <div className="grid h-full place-items-center bg-gradient-to-br from-[#5a4811] to-[#171717]"><Play size={56} className="text-[#FFD83D]"/></div>}
@@ -669,6 +705,8 @@ export default function Index() {
           {uploadRequests.length > 0 && <div className="mt-3 rounded-xl border border-white/10 bg-white/[.03] p-3"><p className="mb-2 text-xs font-bold text-white/70">Твои заявки</p>{uploadRequests.slice(0,3).map(request => <div key={request.id} className="flex justify-between gap-2 py-1 text-[11px]"><span className="truncate text-white/55">{request.file_name}</span><span className={request.status === "approved" ? "text-emerald-300" : request.status === "rejected" ? "text-rose-300" : "text-amber-300"}>{request.status === "pending" ? "Ожидает" : request.status === "approved" ? "Одобрено, выбери видео заново" : "Отклонено"}</span></div>)}</div>}
         </div>
       </div>}
+
+      {reportVideo && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"><div className="w-full max-w-md rounded-[28px] border border-white/10 bg-[#1a1b20] p-5"><div className="mb-4 flex items-center justify-between"><h2 className="font-display text-xl font-black">Пожаловаться</h2><button onClick={() => setReportVideo(null)} className="rounded-full bg-white/8 p-2"><X size={18}/></button></div><p className="mb-3 text-sm text-white/50">Почему это видео нарушает правила HAPPY?</p><select value={reportReason} onChange={e => setReportReason(e.target.value)} className="w-full rounded-xl border border-white/10 bg-[#25262c] p-3 text-sm text-white"><option value="spam">Спам</option><option value="harassment">Травля или оскорбления</option><option value="nudity">Нагота</option><option value="violence">Насилие</option><option value="self_harm">Самоповреждение</option><option value="minor_safety">Безопасность несовершеннолетних</option><option value="private_info">Личные данные</option><option value="other">Другое</option></select><textarea value={reportDetails} onChange={e => setReportDetails(e.target.value)} maxLength={500} placeholder="Дополнительные подробности (необязательно)" className="mt-3 min-h-24 w-full rounded-xl border border-white/10 bg-white/[.04] p-3 text-sm text-white outline-none"/><button onClick={() => void submitReport()} className="mt-4 w-full rounded-xl bg-[#FFD83D] py-3 text-sm font-extrabold text-[#171717]">Отправить жалобу</button></div></div>}
 
       {notificationsOpen && <div className="fixed inset-0 z-[75] flex items-start justify-center bg-black/75 p-4 pt-20 backdrop-blur-sm">
         <div className="w-full max-w-lg rounded-[28px] border border-white/10 bg-[#1a1b20] p-5">
