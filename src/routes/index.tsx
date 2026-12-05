@@ -601,7 +601,7 @@ export default function Index() {
             <div className="flex items-center gap-2 lg:hidden"><Sun className="text-[#FFD83D]" fill="currentColor"/><span className="font-display text-2xl font-black">HAPPY<span className="text-[#FFD83D]">.</span></span></div>
             <div className="hidden items-center gap-2 text-sm text-white/45 lg:flex"><span className="h-2 w-2 rounded-full bg-[#FFD83D]"/>Твоя лента сегодня</div>
             <label className="flex h-10 w-full max-w-[360px] items-center gap-2 rounded-full border border-white/10 bg-white/[0.045] px-4 text-white/45 focus-within:border-[#FFD83D]/60">
-              <Search size={17}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Поиск видео, людей и тегов" className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35"/>
+              <Search size={17}/><input value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") setPage("explore"); }} placeholder="Поиск видео, людей и тегов" className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35"/>
             </label>
             {!sessionUser && <button onClick={signInWithGoogle} className="ml-2 rounded-full bg-[#FFD83D] px-3 py-2 text-xs font-extrabold text-[#171717]">Войти</button>}
             <button onClick={() => void openNotifications()} className="ml-3 rounded-full p-2.5 text-white/65 hover:bg-white/8"><Bell size={20}/></button>
