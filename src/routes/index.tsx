@@ -151,6 +151,7 @@ export default function Index() {
   const [notice, setNotice] = useState("");
   const [profileName, setProfileName] = useState("Твой профиль");
   const [profileBio, setProfileBio] = useState("Лови хорошие моменты ☀️");
+  const [isPrivateProfile, setIsPrivateProfile] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [messageDraft, setMessageDraft] = useState("");
   const [activeChat, setActiveChat] = useState("");
@@ -345,7 +346,7 @@ export default function Index() {
         (supabase as any).from("likes").select("video_id").eq("user_id", sessionUser.id),
         (supabase as any).from("bookmarks").select("video_id").eq("user_id", sessionUser.id),
         (supabase as any).from("follows").select("following_id").eq("follower_id", sessionUser.id).eq("status", "accepted"),
-        (supabase as any).from("profiles").select("username,display_name,bio").eq("id", sessionUser.id).maybeSingle(),
+        (supabase as any).from("profiles").select("username,display_name,bio,is_private").eq("id", sessionUser.id).maybeSingle(),
       ]);
       if (!alive) return;
       setLiked((likeResult.data ?? []).map((row:any) => row.video_id));
@@ -355,6 +356,7 @@ export default function Index() {
         setProfileUsername(profileResult.data.username);
         setProfileName(profileResult.data.display_name || profileResult.data.username);
         setProfileBio(profileResult.data.bio || "");
+        setIsPrivateProfile(profileResult.data.is_private === true);
       }
     };
     void loadPersonalData();
@@ -402,8 +404,13 @@ export default function Index() {
 
   const saveProfile = async () => {
     if (!sessionUser) { toast("Сначала войди через Google"); return; }
+    const cleanUsername = profileUsername.trim().toLowerCase().replace(/^@/, "");
+    if (!/^[a-z0-9_.]{3,24}$/.test(cleanUsername)) { toast("Username: 3–24 символа, только латиница, цифры, точка и _"); return; }
     const { error } = await (supabase as any).from("profiles").update({
-      display_name: profileName.trim().slice(0, 40), bio: profileBio.trim().slice(0, 160),
+      username: cleanUsername,
+      display_name: profileName.trim().slice(0, 40),
+      bio: profileBio.trim().slice(0, 160),
+      is_private: isPrivateProfile,
     }).eq("id", sessionUser.id);
     if (error) { toast("Не удалось сохранить профиль: " + error.message); return; }
     setEditingProfile(false);
@@ -626,7 +633,7 @@ export default function Index() {
               <div className="mt-7 flex gap-8 border-t border-white/10 pt-5"><div><p className="text-xl font-black">{profileStats.following}</p><p className="text-xs text-white/40">Подписки</p></div><div><p className="text-xl font-black">{profileStats.followers}</p><p className="text-xs text-white/40">Подписчики</p></div><div><p className="text-xl font-black">{profileStats.posts}</p><p className="text-xs text-white/40">Видео</p></div></div>
             </div>
             {sessionUser && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[.03] p-4"><div><p className="text-sm font-bold">Аккаунт HAPPY</p><p className="text-xs text-white/45">{sessionUser.email || profileUsername}</p></div><button onClick={async()=>{await supabase.auth.signOut();setPage("home");toast("Ты вышел из аккаунта");}} className="rounded-full border border-white/15 px-4 py-2 text-xs font-bold text-white/70">Выйти</button></div>}
-            {editingProfile && <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[.03] p-5"><label className="block text-xs font-bold text-white/45">ИМЯ<input value={profileName} onChange={e=>setProfileName(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">О СЕБЕ<textarea value={profileBio} onChange={e=>setProfileBio(e.target.value)} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><button onClick={()=>void saveProfile()} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Сохранить</button></div>}
+            {editingProfile && <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[.03] p-5"><label className="block text-xs font-bold text-white/45">USERNAME<input value={profileUsername} onChange={e=>setProfileUsername(e.target.value)} maxLength={24} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">ИМЯ<input value={profileName} onChange={e=>setProfileName(e.target.value)} maxLength={40} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">О СЕБЕ<textarea value={profileBio} onChange={e=>setProfileBio(e.target.value)} maxLength={160} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="flex items-center gap-3 rounded-xl bg-white/[.04] p-3 text-sm text-white/75"><input type="checkbox" checked={isPrivateProfile} onChange={e=>setIsPrivateProfile(e.target.checked)} className="accent-[#FFD83D]"/>Закрытый аккаунт</label><p className="text-[11px] text-white/35">У закрытого аккаунта видео и профиль видны только одобренным подписчикам.</p><button onClick={()=>void saveProfile()} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Сохранить</button></div>}
             <div className="mt-7 flex items-center justify-between"><h2 className="text-lg font-extrabold">Твои публикации</h2><button onClick={()=>setUploadOpen(true)} className="flex items-center gap-2 rounded-full bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]"><PlusSquare size={15}/> Добавить</button></div>
             {videos.filter(v=>v.userId===sessionUser?.id).length===0?<div className="mt-4 rounded-2xl border border-dashed border-white/15 p-10 text-center"><Play className="mx-auto mb-3 text-[#FFD83D]" size={28}/><p className="font-bold">Пока нет публикаций</p><p className="mt-1 text-xs text-white/40">Твои видео появятся здесь после загрузки</p></div>:<div className="mt-4 grid grid-cols-3 gap-2">{videos.filter(v=>v.userId===sessionUser?.id).map(v=><div key={v.id} className="relative aspect-[3/4] overflow-hidden rounded-xl bg-gradient-to-br from-[#6b5514] to-[#191a1f]">{v.videoUrl ? <video src={v.videoUrl} muted playsInline className="h-full w-full object-cover"/> : v.image ? <img src={v.image} alt="" className="h-full w-full object-cover"/> : null}<div className="absolute inset-x-0 bottom-0 bg-black/55 p-2 text-[10px]">{v.caption}</div></div>)}</div>}
           </section>}
