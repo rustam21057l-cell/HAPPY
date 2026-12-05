@@ -512,9 +512,15 @@ export default function Index() {
     const isFollowing = followingIds.includes(targetId);
     const result = isFollowing
       ? await (supabase as any).from("follows").delete().eq("follower_id", sessionUser.id).eq("following_id", targetId)
-      : await (supabase as any).from("follows").insert({ follower_id: sessionUser.id, following_id: targetId });
+      : await (supabase as any).from("follows").insert({ follower_id: sessionUser.id, following_id: targetId }).select("status").single();
     if (result.error) { toast("Не удалось изменить подписку: " + result.error.message); return; }
-    setFollowingIds(current => isFollowing ? current.filter(id => id !== targetId) : [...current, targetId]);
+    if (isFollowing) {
+      setFollowingIds(current => current.filter(id => id !== targetId));
+    } else if (result.data?.status === "pending") {
+      toast("Запрос на подписку отправлен ☀️");
+    } else {
+      setFollowingIds(current => [...current, targetId]);
+    }
   };
 
   const submitReport = async () => {
