@@ -51,6 +51,7 @@ AS $$
 $$;
 
 DROP POLICY IF EXISTS "Profiles are viewable by everyone" ON public.profiles;
+DROP POLICY IF EXISTS "Profiles are viewable by allowed viewers" ON public.profiles;
 CREATE POLICY "Profiles are viewable by allowed viewers"
   ON public.profiles FOR SELECT TO anon, authenticated
   USING (private.can_view_profile(id));
