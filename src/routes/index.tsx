@@ -144,7 +144,7 @@ export default function Index() {
         comments: row.comment_count ?? 0, sound: "Original sound",
       }, ...current]);
       setUploadOpen(false); setCaption(""); setPreview(""); setSelectedFile(null);
-      toast("Видео загружено в облако HAPPY ☀️");
+      toast("Копия видео загружена в HAPPY. Оригинал остался на телефоне ☀️");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Неизвестная ошибка";
       toast("Ошибка публикации: " + message);
@@ -285,12 +285,12 @@ export default function Index() {
           <div className="mb-5 flex items-center justify-between"><h2 className="font-display text-2xl font-black">Новое видео</h2><button onClick={()=>{setUploadOpen(false);setPreview("");}} className="rounded-full bg-white/8 p-2"><X size={18}/></button></div>
           {!sessionUser && <div className="mb-4 rounded-2xl border border-[#FFD83D]/25 bg-[#FFD83D]/[.06] p-4 text-center"><p className="mb-3 text-sm text-white/70">Чтобы публиковать видео в общей ленте, войди через Google.</p><button onClick={signInWithGoogle} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Войти через Google</button></div>}
           <button onClick={()=>fileRef.current?.click()} className="flex min-h-44 w-full flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[#FFD83D]/40 bg-[#FFD83D]/[.06] text-[#FFD83D]">
-            {preview ? <video src={preview} controls className="max-h-64 max-w-full rounded-xl"/> : <><Upload size={30}/><span className="font-bold">Выбрать видео</span><span className="text-xs text-white/40">MP4, MOV и другие видеофайлы</span></>}
+            {preview ? <video src={preview} controls className="max-h-64 max-w-full rounded-xl"/> : <><Upload size={30}/><span className="font-bold">Выбрать видео</span><span className="text-xs text-white/40">Оригинал останется на телефоне · MP4, MOV и другие</span></>}
           </button>
           <input ref={fileRef} type="file" accept="video/*" className="hidden" onChange={e=>chooseFile(e.target.files?.[0])}/>
           <textarea value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Добавь подпись к видео..." className="mt-4 min-h-24 w-full resize-none rounded-2xl border border-white/10 bg-white/[.04] p-4 text-sm outline-none placeholder:text-white/30 focus:border-[#FFD83D]/50"/>
           <button onClick={publishDemo} disabled={publishing || !sessionUser} className="mt-4 w-full rounded-2xl bg-[#FFD83D] py-3.5 font-extrabold text-[#171717] disabled:cursor-not-allowed disabled:opacity-50">{publishing ? "Загружаю в облако..." : "Опубликовать"}</button>
-          <p className="mt-3 text-center text-[11px] text-white/30">Видео сохраняется в облачном хранилище HAPPY. Сейчас лимит проекта — 100 МБ на файл.</p>
+          <p className="mt-3 text-center text-[11px] text-white/30">Оригинал остаётся в галерее телефона. В HAPPY загружается отдельная копия. Текущий лимит облака — 100 МБ на файл; общий объём 50 ГБ пока не подключён.</p>
         </div>
       </div>}
       {notice && <div className="fixed bottom-24 left-1/2 z-[60] -translate-x-1/2 rounded-full border border-white/10 bg-[#292a30] px-5 py-3 text-sm font-semibold shadow-xl">{notice}</div>}
