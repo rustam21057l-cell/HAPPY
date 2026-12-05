@@ -117,11 +117,7 @@ async function compressVideoForUpload(file: File): Promise<File> {
   }
 }
 
-const starterVideos: Video[] = [
-  { id: 1, creator: "Mila", handle: "@mila.sun", caption: "маленькие моменты делают день ☀️", tags: ["день", "вайб"], image: "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?w=1000&q=85", likes: 24800, comments: 318, sound: "original sound · mila" },
-  { id: 2, creator: "Artem", handle: "@artem.jpg", caption: "POV: наконец-то выходные", tags: ["weekend", "life"], image: "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=1000&q=85", likes: 12600, comments: 204, sound: "sunset lover · slowed" },
-  { id: 3, creator: "Sofi", handle: "@sofi.vibes", caption: "лови немного солнечного настроения", tags: ["happy", "sunshine"], image: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1000&q=85", likes: 8700, comments: 96, sound: "golden hour · edit" },
-];
+const starterVideos: Video[] = [];
 
 const navItems = [
   { id: "home", label: "Главная", icon: Home },
@@ -593,7 +589,7 @@ export default function Index() {
             <div className="mb-5 flex items-center gap-3 overflow-x-auto pb-2 scrollbar-none">
               {["Тренды", "Юмор", "Музыка", "Игры", "Путешествия", "Животные"].map((tag, i) => <button key={tag} onClick={() => setQuery(tag === "Тренды" ? "" : tag)} className="shrink-0 rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-xs font-semibold text-white/65 hover:border-[#FFD83D]/50 hover:text-[#FFD83D]">{i === 0 ? "✦ " : "# "}{tag}</button>)}
             </div>
-            {visibleVideos.length === 0 && <div className="rounded-3xl border border-white/10 p-10 text-center text-white/50">{tab === "following" && !sessionUser ? "Войди через Google, чтобы видеть видео авторов, на которых подписан." : "Ничего не найдено. Попробуй другой запрос."}</div>}
+            {visibleVideos.length === 0 && <div className="rounded-3xl border border-white/10 p-10 text-center text-white/50">{tab === "following" && !sessionUser ? "Войди через Google, чтобы видеть видео авторов, на которых подписан." : videos.length === 0 && !query ? "В HAPPY пока нет видео. Опубликуй первое!" : "Ничего не найдено. Попробуй другой запрос."}</div>}
             <div className="space-y-6">
               {visibleVideos.map((video, index) => <article key={video.id} className="overflow-hidden rounded-[28px] border border-white/8 bg-[#191a1f]">
                 <div className="flex items-center justify-between px-4 py-3.5">
@@ -631,12 +627,12 @@ export default function Index() {
             <div className="mb-7"><p className="text-xs font-bold uppercase tracking-[.2em] text-[#FFD83D]">Открой новое</p><h1 className="mt-2 font-display text-3xl font-black sm:text-4xl">Интересное</h1><p className="mt-2 text-sm text-white/45">Видео и темы, которые сейчас обсуждают</p></div>
             <div className="mb-7 grid grid-cols-2 gap-3 sm:grid-cols-3">
               {[
-                ["#happyday","24,8 тыс. публикаций","from-amber-300/30 to-orange-500/10"],
-                ["#юмор","18,2 тыс. публикаций","from-fuchsia-400/25 to-violet-500/10"],
-                ["#музыка","12,1 тыс. публикаций","from-cyan-300/20 to-blue-500/10"],
-                ["#игры","9,6 тыс. публикаций","from-emerald-300/20 to-green-600/10"],
-                ["#путешествия","8,4 тыс. публикаций","from-sky-300/20 to-indigo-500/10"],
-                ["#животные","6,9 тыс. публикаций","from-rose-300/20 to-pink-500/10"]
+                ["#happyday","Открой тему","from-amber-300/30 to-orange-500/10"],
+                ["#юмор","Открой тему","from-fuchsia-400/25 to-violet-500/10"],
+                ["#музыка","Открой тему","from-cyan-300/20 to-blue-500/10"],
+                ["#игры","Открой тему","from-emerald-300/20 to-green-600/10"],
+                ["#путешествия","Открой тему","from-sky-300/20 to-indigo-500/10"],
+                ["#животные","Открой тему","from-rose-300/20 to-pink-500/10"]
               ].map(([tag,count,gradient])=><button key={tag} onClick={()=>{setQuery(tag.slice(1));setPage("home");}} className={`rounded-2xl border border-white/10 bg-gradient-to-br ${gradient} p-4 text-left transition hover:-translate-y-0.5`}><Hash className="mb-5 text-[#FFD83D]" size={20}/><p className="font-display text-xl font-black">{tag}</p><p className="mt-1 text-xs text-white/45">{count}</p></button>)}
             </div>
             <h2 className="mb-4 text-lg font-extrabold">Авторы, которых стоит открыть</h2>
