@@ -164,6 +164,7 @@ export default function Index() {
   const [reportDetails, setReportDetails] = useState("");
   const [profileUsername, setProfileUsername] = useState("guest");
   const [followingIds, setFollowingIds] = useState<string[]>([]);
+  const [followRequests, setFollowRequests] = useState<{follower_id:string;profiles?:{username:string;display_name:string;avatar_path?:string}}[]>([]);
   const [profileStats, setProfileStats] = useState({ followers: 0, following: 0, posts: 0 });
   const [notifications, setNotifications] = useState<{id:string;type:string;created_at:string;read_at:string|null;profiles?:{username:string;display_name:string}}[]>([]);
   const [notificationUnreadCount, setNotificationUnreadCount] = useState(0);
@@ -345,6 +346,19 @@ export default function Index() {
   };
 
   useEffect(() => {
+    if (!sessionUser) { setFollowRequests([]); setNotificationUnreadCount(0); return; }
+    let alive = true;
+    const loadFollowRequests = async () => {
+      const { data } = await (supabase as any).from("follows")
+        .select("follower_id,profiles!follows_follower_id_fkey(username,display_name,avatar_path)")
+        .eq("following_id", sessionUser.id).eq("status", "pending").order("created_at", { ascending: false });
+      if (alive) setFollowRequests(data ?? []);
+    };
+    void loadFollowRequests();
+    return () => { alive = false; };
+  }, [sessionUser?.id]);
+
+  useEffect(() => {
     if (!sessionUser) { setNotificationUnreadCount(0); return; }
     let alive = true;
     const loadUnreadCount = async () => {
@@ -479,6 +493,17 @@ export default function Index() {
       setNotifications(current => current.map(item => unread.includes(item.id) ? { ...item, read_at: new Date().toISOString() } : item));
     }
     setNotificationUnreadCount(0);
+  };
+
+  const reviewFollowRequest = async (followerId: string, accept: boolean) => {
+    if (!sessionUser) return;
+    const result = accept
+      ? await (supabase as any).from("follows").update({ status: "accepted" }).eq("follower_id", followerId).eq("following_id", sessionUser.id).eq("status", "pending")
+      : await (supabase as any).from("follows").delete().eq("follower_id", followerId).eq("following_id", sessionUser.id).eq("status", "pending");
+    if (result.error) { toast("Не удалось обработать запрос: " + result.error.message); return; }
+    setFollowRequests(current => current.filter(request => request.follower_id !== followerId));
+    if (accept) setProfileStats(current => ({ ...current, followers: current.followers + 1 }));
+    toast(accept ? "Подписчик одобрен ☀️" : "Запрос отклонён");
   };
 
   const toggleFollow = async (targetId: string) => {
@@ -713,6 +738,7 @@ export default function Index() {
             </div>
             {sessionUser && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[.03] p-4"><div><p className="text-sm font-bold">Аккаунт HAPPY</p><p className="text-xs text-white/45">{sessionUser.email || profileUsername}</p></div><button onClick={async()=>{await supabase.auth.signOut();setPage("home");toast("Ты вышел из аккаунта");}} className="rounded-full border border-white/15 px-4 py-2 text-xs font-bold text-white/70">Выйти</button></div>}
             {editingProfile && <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[.03] p-5"><input ref={avatarFileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={e=>void uploadAvatar(e.target.files?.[0])}/><button onClick={()=>avatarFileRef.current?.click()} className="rounded-xl border border-[#FFD83D]/40 px-4 py-2 text-xs font-bold text-[#FFD83D]">Загрузить аватар · до 2 МБ</button><label className="block text-xs font-bold text-white/45">USERNAME<input value={profileUsername} onChange={e=>setProfileUsername(e.target.value)} maxLength={24} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">ИМЯ<input value={profileName} onChange={e=>setProfileName(e.target.value)} maxLength={40} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="block text-xs font-bold text-white/45">О СЕБЕ<textarea value={profileBio} onChange={e=>setProfileBio(e.target.value)} maxLength={160} className="mt-2 w-full rounded-xl bg-white/[.06] p-3 text-sm text-white outline-none"/></label><label className="flex items-center gap-3 rounded-xl bg-white/[.04] p-3 text-sm text-white/75"><input type="checkbox" checked={isPrivateProfile} onChange={e=>setIsPrivateProfile(e.target.checked)} className="accent-[#FFD83D]"/>Закрытый аккаунт</label><p className="text-[11px] text-white/35">У закрытого аккаунта видео и профиль видны только одобренным подписчикам.</p><button onClick={()=>void saveProfile()} className="rounded-xl bg-[#FFD83D] px-5 py-2.5 text-sm font-extrabold text-[#171717]">Сохранить</button></div>}
+            {followRequests.length > 0 && <div className="mt-5 rounded-2xl border border-[#FFD83D]/20 bg-[#FFD83D]/[.04] p-4"><h2 className="mb-3 text-sm font-extrabold">Запросы на подписку · {followRequests.length}</h2><div className="space-y-3">{followRequests.map(request=><div key={request.follower_id} className="flex items-center gap-3"><div className="grid h-10 w-10 overflow-hidden place-items-center rounded-full bg-gradient-to-br from-[#FFE77A] to-[#E9A900] text-sm font-black text-[#29200a]">{request.profiles?.avatar_path ? <img src={supabase.storage.from("avatars").getPublicUrl(request.profiles.avatar_path).data.publicUrl} alt="" className="h-full w-full object-cover"/> : (request.profiles?.display_name || request.profiles?.username || "?")[0]?.toUpperCase()}</div><div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{request.profiles?.display_name || request.profiles?.username}</p><p className="text-xs text-white/40">@{request.profiles?.username}</p></div><button onClick={()=>void reviewFollowRequest(request.follower_id,true)} className="rounded-lg bg-[#FFD83D] px-3 py-2 text-xs font-extrabold text-[#171717]">Принять</button><button onClick={()=>void reviewFollowRequest(request.follower_id,false)} className="rounded-lg border border-white/15 px-3 py-2 text-xs font-bold text-white/60">Отклонить</button></div>)}</div></div>}
             <div className="mt-7 flex items-center justify-between"><h2 className="text-lg font-extrabold">Твои публикации</h2><button onClick={()=>setUploadOpen(true)} className="flex items-center gap-2 rounded-full bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]"><PlusSquare size={15}/> Добавить</button></div>
             {videos.filter(v=>v.userId===sessionUser?.id).length===0?<div className="mt-4 rounded-2xl border border-dashed border-white/15 p-10 text-center"><Play className="mx-auto mb-3 text-[#FFD83D]" size={28}/><p className="font-bold">Пока нет публикаций</p><p className="mt-1 text-xs text-white/40">Твои видео появятся здесь после загрузки</p></div>:<div className="mt-4 grid grid-cols-3 gap-2">{videos.filter(v=>v.userId===sessionUser?.id).map(v=><div key={v.id} className="relative aspect-[3/4] overflow-hidden rounded-xl bg-gradient-to-br from-[#6b5514] to-[#191a1f]">{v.videoUrl ? <video src={v.videoUrl} muted playsInline className="h-full w-full object-cover"/> : v.image ? <img src={v.image} alt="" className="h-full w-full object-cover"/> : null}<div className="absolute inset-x-0 bottom-0 bg-black/55 p-2 text-[10px]">{v.caption}</div></div>)}</div>}
           </section>}
