@@ -17,6 +17,11 @@ type UploadRequest = {
   caption: string; status: "pending" | "approved" | "rejected"; review_note: string; created_at: string;
 };
 
+type ModerationReport = {
+  id: string; reporter_id: string; target_type: string; target_id: string; reason: string;
+  details: string; status: "open" | "reviewed" | "dismissed"; created_at: string; review_note: string;
+};
+
 
 
 async function compressVideoForUpload(file: File): Promise<File> {
@@ -131,6 +136,7 @@ export default function Index() {
   const [sessionUser, setSessionUser] = useState<{ id: string; email?: string } | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [uploadRequests, setUploadRequests] = useState<UploadRequest[]>([]);
+  const [moderationReports, setModerationReports] = useState<ModerationReport[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
@@ -186,7 +192,7 @@ export default function Index() {
   useEffect(() => {
     let alive = true;
     const loadAccountAndRequests = async () => {
-      if (!sessionUser) { setIsAdmin(false); setUploadRequests([]); return; }
+      if (!sessionUser) { setIsAdmin(false); setUploadRequests([]); setModerationReports([]); return; }
       const { data: adminResult, error: adminError } = await (supabase as any).rpc("is_happy_admin");
       const admin = !adminError && adminResult === true;
       if (alive) setIsAdmin(admin);
@@ -198,6 +204,12 @@ export default function Index() {
       if (!admin) requestQuery = requestQuery.eq("user_id", sessionUser.id);
       const { data } = await requestQuery;
       if (alive) setUploadRequests((data ?? []) as UploadRequest[]);
+      if (admin) {
+        const { data: reportData } = await (supabase as any).from("reports")
+          .select("id,reporter_id,target_type,target_id,reason,details,status,created_at,review_note")
+          .order("created_at", { ascending: false }).limit(100);
+        if (alive) setModerationReports((reportData ?? []) as ModerationReport[]);
+      } else if (alive) setModerationReports([]);
     };
     void loadAccountAndRequests();
     return () => { alive = false; };
@@ -273,6 +285,19 @@ export default function Index() {
     setPreview("");
     setSelectedFile(null);
     toast("Заявка отправлена. Сохрани оригинал: после одобрения его нужно будет выбрать заново.");
+  };
+
+  const reviewReport = async (reportId: string, status: "reviewed" | "dismissed") => {
+    if (!sessionUser) return;
+    const { error } = await (supabase as any).from("reports").update({
+      status,
+      reviewer_id: sessionUser.id,
+      reviewed_at: new Date().toISOString(),
+      review_note: status === "reviewed" ? "Жалоба проверена модератором." : "Жалоба отклонена модератором.",
+    }).eq("id", reportId);
+    if (error) { toast("Не удалось обновить жалобу: " + error.message); return; }
+    setModerationReports(current => current.map(report => report.id === reportId ? { ...report, status } : report));
+    toast(status === "reviewed" ? "Жалоба отмечена как проверенная" : "Жалоба отклонена");
   };
 
   const reviewUploadRequest = async (requestId: string, status: "approved" | "rejected") => {
@@ -730,10 +755,11 @@ export default function Index() {
 
           {page === "admin" && isAdmin && <section className="mx-auto max-w-4xl px-4 py-8 sm:px-7">
             <div className="mb-6"><p className="text-xs font-bold uppercase tracking-[.2em] text-[#FFD83D]">HAPPY Storage Manager</p><h1 className="mt-2 font-display text-3xl font-black">Заявки на публикацию</h1><p className="mt-2 text-sm text-white/45">Заявки не содержат сами видео. После одобрения автору нужно повторно выбрать исходный файл, когда появится место.</p>{storageUsedBytes !== null && <div className="mt-4 rounded-2xl border border-white/10 bg-white/[.03] p-4"><div className="mb-2 flex justify-between text-xs text-white/60"><span>Использовано Supabase</span><span>{(storageUsedBytes / (1024 * 1024)).toFixed(1)} МБ / 1024 МБ</span></div><div className="h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-[#FFD83D]" style={{ width: Math.min(100, storageUsedBytes / (1024 * 1024 * 1024) * 100) + "%" }}/></div></div>}</div>
-            <div className="space-y-3">{uploadRequests.length === 0 ? <div className="rounded-2xl border border-white/10 p-8 text-center text-white/45">Заявок пока нет</div> : uploadRequests.map(request => <article key={request.id} className="rounded-2xl border border-white/10 bg-white/[.03] p-4">
+            <div className="mb-8 space-y-3">{uploadRequests.length === 0 ? <div className="rounded-2xl border border-white/10 p-8 text-center text-white/45">Заявок пока нет</div> : uploadRequests.map(request => <article key={request.id} className="rounded-2xl border border-white/10 bg-white/[.03] p-4">
               <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="font-bold">{request.file_name}</p><p className="mt-1 text-xs text-white/45">{(request.file_size_bytes / (1024 * 1024)).toFixed(1)} МБ · {new Date(request.created_at).toLocaleString("ru-RU")}</p><p className="mt-2 text-sm text-white/70">{request.caption}</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${request.status === "pending" ? "bg-amber-400/15 text-amber-300" : request.status === "approved" ? "bg-emerald-400/15 text-emerald-300" : "bg-rose-400/15 text-rose-300"}`}>{request.status === "pending" ? "Ожидает" : request.status === "approved" ? "Одобрено" : "Отклонено"}</span></div>
               {request.status === "pending" && <div className="mt-4 flex gap-2"><button onClick={() => reviewUploadRequest(request.id, "approved")} className="rounded-xl bg-[#FFD83D] px-4 py-2 text-xs font-extrabold text-[#171717]">Разрешить повторную загрузку</button><button onClick={() => reviewUploadRequest(request.id, "rejected")} className="rounded-xl border border-white/15 px-4 py-2 text-xs font-bold text-white/70">Отклонить</button></div>}
             </article>)}</div>
+            <div className="mt-10"><h2 className="mb-3 font-display text-2xl font-black">Жалобы пользователей · {moderationReports.filter(report => report.status === "open").length} открыто</h2><div className="space-y-3">{moderationReports.length === 0 ? <div className="rounded-2xl border border-white/10 p-6 text-center text-sm text-white/45">Жалоб пока нет</div> : moderationReports.map(report=><article key={report.id} className="rounded-2xl border border-white/10 bg-white/[.03] p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold">{report.target_type === "video" ? "Жалоба на видео" : report.target_type === "user" ? "Жалоба на пользователя" : "Жалоба на комментарий"}</p><span className={`rounded-full px-3 py-1 text-[10px] font-bold ${report.status === "open" ? "bg-amber-400/15 text-amber-300" : "bg-white/10 text-white/50"}`}>{report.status === "open" ? "Открыта" : report.status === "reviewed" ? "Проверена" : "Отклонена"}</span></div><p className="mt-2 text-sm text-white/75">Причина: {report.reason}</p>{report.details && <p className="mt-1 text-xs text-white/45">{report.details}</p>}<p className="mt-1 break-all text-[10px] text-white/25">ID: {report.target_id} · {new Date(report.created_at).toLocaleString("ru-RU")}</p>{report.status === "open" && <div className="mt-3 flex gap-2"><button onClick={()=>void reviewReport(report.id,"reviewed")} className="rounded-lg bg-[#FFD83D] px-3 py-2 text-xs font-extrabold text-[#171717]">Проверено</button><button onClick={()=>void reviewReport(report.id,"dismissed")} className="rounded-lg border border-white/15 px-3 py-2 text-xs font-bold text-white/60">Отклонить</button></div>}</article>)}</div></div>
           </section>}
 
           {page === "profile" && <section className="mx-auto max-w-3xl px-4 py-8 sm:px-7">
